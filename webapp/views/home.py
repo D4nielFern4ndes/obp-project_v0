@@ -14,7 +14,7 @@ DEMO = dict(demand=_P["demand"], n=_P["n"], C=_P["C"], k=_P["k"], routing="s_sha
 
 HERO_CSS = """
 <style>
-.st-key-hero {background: #14213D; border-radius: 14px; padding: 2.2rem 2.2rem 1.8rem 2.4rem; margin-bottom: 1.8rem;}
+.st-key-hero {background: #14213D; border-radius: 14px; padding: 2.2rem 2.2rem 1.8rem 2.4rem; margin: 3rem 0 1.8rem 0;}
 .st-key-hero h1 {color: #FFFFFF; font-size: 3.1rem; line-height: 1.02; margin: 0 0 1rem 0; padding: 0;
                  font-variation-settings: "wdth" 76;}
 .st-key-hero p {color: #C8D3DF; font-size: 1.07rem; line-height: 1.6; max-width: 46ch;}

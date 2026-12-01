@@ -486,11 +486,12 @@ CSS = """
 :root {--ink:#14213D; --muted:#5A6878; --line:#D3DAE1; --paper:#FFFFFF; --floor:#F3F5F7;
        --route:#1F5FBF; --tape:#F2B705; --tape-soft:#FFF4CC; --warn:#B3261E;}
 .block-container {padding-top: 1.4rem; padding-bottom: 3rem; max-width: 1240px;}
-.st-key-topbar {position: fixed; top: .62rem; right: 1.4rem; z-index: 1000001; width: auto !important;}
-.st-key-topbar [data-testid="stElementContainer"], .st-key-topbar > div {width: auto !important;}
+/* units and language: in the page, just under the header (Streamlit Cloud puts its own icons in the header);
+   the page title rises back beside them on the left */
+.st-key-topbar {position: relative; z-index: 10; margin: 1.9rem 0 -3.1rem 0;}
+@media (max-width: 900px) {.st-key-topbar {margin: 1.9rem 0 .4rem 0;}}
 .st-key-topbar [data-testid="stPopover"] button {min-height: 2.1rem; padding: 0 .7rem;}
 .st-key-topbar [data-testid="stButtonGroup"] button {min-height: 2.1rem;}
-@media (max-width: 900px) {.st-key-topbar {position: static; margin-bottom: .6rem;}}
 h1, h2, h3, h4 {color: var(--ink); letter-spacing: -0.01em; font-variation-settings: "wdth" 82;}
 [data-testid="stMarkdownContainer"] p, [data-testid="stMarkdownContainer"] li {line-height: 1.6;}
 
