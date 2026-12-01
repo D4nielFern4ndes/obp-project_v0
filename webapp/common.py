@@ -1,0 +1,343 @@
+"""Shared pieces of the web application: catalogue of methods and scenarios,
+cached runs, formatting and small UI components.
+
+The algorithms themselves live in ``src/obp``; nothing here re-implements them.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import tempfile
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+import pandas as pd
+import streamlit as st
+
+from obp.construct import clarke_wright
+from obp.geometry import Evaluator
+from obp.instance import Instance, generate_instance, load_instance, save_instance
+from obp.methods import DEFAULTS, run_method
+
+ROOT = Path(__file__).resolve().parent.parent
+REPO_URL = "https://github.com/D4nielFern4ndes/obp-project"
+EXACT_MAX_N = 30
+PALETTE = {"teal": "#1F5FBF", "navy": "#14213D", "orange": "#EDA100", "grey": "#AEB9C4",
+           "green": "#1baf7a", "light": "#E6EBF0"}
+
+# --------------------------------------------------------------- methods
+# key -> description used everywhere in the interface (plain French)
+METHODS: Dict[str, Dict[str, Any]] = {
+    "fcfs": dict(name="Premier arrivé, premier servi (FCFS)", short="FCFS", family="Règle simple",
+                 speed="instantané",
+                 idea="Les commandes sont regroupées dans l’ordre où elles arrivent, tant que le chariot n’est pas plein.",
+                 analogy="Comme remplir des cartons dans l’ordre de la pile, sans regarder où sont les articles.",
+                 role="Utile comme point de comparaison : montre ce que coûte un regroupement sans réflexion."),
+    "cw": dict(name="Économies de Clarke & Wright (C&W(ii))", short="C&W(ii)", family="Heuristique constructive",
+               speed="instantané",
+               idea="On regroupe d’abord les paires de commandes qui font économiser le plus de marche, puis on recalcule les économies après chaque regroupement.",
+               analogy="On met ensemble les clients qui habitent dans la même rue.",
+               role="La référence de l’application : tous les gains affichés sont mesurés par rapport à elle. Résultat immédiat et déjà bon."),
+    "ls": dict(name="Recherche locale (LS)", short="Recherche locale", family="Amélioration",
+               speed="< 1 s",
+               idea="Part de C&W(ii) et teste tous les échanges ou déplacements d’une commande entre deux tournées ; garde le meilleur tant qu’il améliore.",
+               analogy="On retouche un planning case par case jusqu’à ce qu’aucune retouche n’aide plus.",
+               role="Pour améliorer C&W(ii) en une fraction de seconde ; s’arrête vite au premier « optimum local »."),
+    "ils1": dict(name="Recherche locale itérée (ILS-1)", short="ILS-1", family="Métaheuristique",
+                 speed="10–20 s",
+                 idea="Alterne recherche locale et petites perturbations aléatoires pour sortir des optimums locaux (départ FCFS).",
+                 analogy="Quand on est bloqué, on secoue un peu la solution et on recommence.",
+                 role="Quand on dispose de quelques secondes et que l’on part de zéro."),
+    "ils2": dict(name="Recherche locale itérée (ILS-2)", short="ILS-2", family="Métaheuristique",
+                 speed="5–15 s",
+                 idea="Même principe qu’ILS-1, mais en partant de C&W(ii).",
+                 analogy="On secoue une solution déjà bonne.",
+                 role="Quand on dispose de quelques secondes et que l’on veut améliorer une solution déjà bonne."),
+    "ts": dict(name="Recherche tabou (TS)", short="Tabou", family="Métaheuristique",
+               speed="2–10 s", recommended=True,
+               idea="À chaque étape, on prend la meilleure modification possible, même si elle dégrade un peu, et on interdit pendant un temps de revenir en arrière (liste tabou).",
+               analogy="Un randonneur qui s’interdit de repasser par les chemins qu’il vient d’emprunter pour ne pas tourner en rond.",
+               role="Le meilleur point de départ : très bon compromis entre qualité et temps de calcul."),
+    "abhc": dict(name="ABHC (Attribute-Based Hill Climber)", short="ABHC", family="Métaheuristique",
+                 speed="5–20 s",
+                 idea="N’accepte une nouvelle solution que si elle est la meilleure jamais vue pour au moins une de ses caractéristiques (par ex. deux commandes dans la même tournée).",
+                 analogy="Garder un record par catégorie et n’avancer que si l’on bat un record.",
+                 role="Une alternative au tabou, presque sans réglages."),
+    "math_ts": dict(name="Matheuristique (tabou + solveur)", short="Matheuristique", family="Matheuristique",
+                    speed="10–40 s",
+                    idea="La recherche tabou mémorise les bonnes tournées rencontrées ; un solveur d’optimisation choisit ensuite la meilleure combinaison de ces tournées.",
+                    analogy="Garder les meilleures pièces de plusieurs puzzles et laisser un ordinateur assembler le meilleur.",
+                    role="Quand chaque mètre compte et que l’on peut attendre un peu : jamais moins bonne que le tabou seul."),
+    "exact": dict(name="Modèle exact (petites instances)", short="Exact", family="Optimisation exacte",
+                  speed="variable", exact=True,
+                  idea="Énumère toutes les tournées possibles et laisse un solveur choisir la combinaison optimale.",
+                  analogy="Essayer toutes les combinaisons : parfait, mais impossible dès que le problème grandit.",
+                  role=f"Pour connaître la meilleure solution possible sur un petit cas (jusqu’à {EXACT_MAX_N} commandes)."),
+}
+PICK = {"fcfs": "Premier arrivé, premier servi", "cw": "Économies C&W(ii)", "ls": "Recherche locale", "ils1": "Recherche locale itérée 1", "ils2": "Recherche locale itérée 2", "ts": "Recherche tabou (conseillée)", "abhc": "ABHC", "math_ts": "Matheuristique (tabou + solveur)", "exact": "Modèle exact (≤ 30 commandes)"}
+SPEC_DEFAULT = {"math_ts": "math_ts:sources=imp+inc"}      # recommended setting
+
+
+def method_key(spec: str) -> str:
+    return spec.split(":")[0]
+
+
+def method_label(spec: str) -> str:
+    """Readable name of a spec, e.g. 'Matheuristique' or 'Tabou (stop_factor=150)'."""
+    key = method_key(spec)
+    base = METHODS.get(key, {}).get("short", key)
+    rest = spec.partition(":")[2]
+    if spec == SPEC_DEFAULT.get(key) or not rest:
+        return base
+    return f"{base} ({rest})"
+
+
+def build_spec(name: str, values: Dict[str, Any], time_limit: float = 0) -> str:
+    """Spec with only the parameters that differ from DEFAULTS (same labels as the result files)."""
+    d = DEFAULTS[name]
+    over: Dict[str, str] = {}
+    for key, val in values.items():
+        if key == "sources":
+            if tuple(val) != tuple(d["sources"]):
+                over[key] = "+".join(val)
+        elif isinstance(d[key], bool):
+            if bool(val) != d[key]:
+                over[key] = "true" if val else "false"
+        elif isinstance(d[key], (int, float)) or d[key] is None:
+            v = float(val)
+            v = int(v) if v.is_integer() else v
+            if d[key] is None or v != d[key]:
+                over[key] = str(v)
+        elif str(val) != str(d[key]):
+            over[key] = str(val)
+    if time_limit and "time_limit" in d and name != "exact":
+        over["time_limit"] = str(int(time_limit))
+    return name if not over else name + ":" + ",".join(f"{k}={v}" for k, v in over.items())
+
+
+# ------------------------------------------------------------- scenarios
+PRESETS: Dict[str, Dict[str, Any]] = {
+    "Petite journée": dict(demand="UDD", n=30, C=45, k=3,
+                           text="30 commandes, chariot de 45 articles, demande uniforme. Idéal pour découvrir l’outil : résultats en quelques secondes."),
+    "Journée type": dict(demand="UDD", n=60, C=45, k=0,
+                         text="60 commandes, chariot de 45 articles : une journée ordinaire."),
+    "Grand chariot": dict(demand="UDD", n=60, C=75, k=0,
+                          text="60 commandes, chariot de 75 articles : moins de tournées, chacune plus longue."),
+    "Produits populaires": dict(demand="CBD", n=60, C=45, k=0,
+                                text="60 commandes ; 10 % des produits font la moitié de la demande et sont rangés près du dépôt."),
+    "Pic d’activité": dict(demand="UDD", n=100, C=45, k=0,
+                           text="100 commandes : un gros volume, les méthodes avancées prennent plus de temps."),
+}
+ROUTINGS = {"s_shape": "En S (S-shape)", "largest_gap": "Plus grand écart (largest gap)"}
+DEMANDS = {"UDD": "Uniforme (tous les produits aussi demandés)",
+           "CBD": "Par classes (quelques produits très demandés)"}
+
+
+def scenario_key(scn: Dict[str, Any]) -> str:
+    if scn.get("json"):
+        return "json:" + hashlib.md5(scn["json"].encode()).hexdigest()[:10]
+    return f"{scn['demand']}|{scn['n']}|{scn['C']}|{scn['k']}"
+
+
+def scenario_title(scn: Dict[str, Any]) -> str:
+    if scn.get("json"):
+        base = f"Fichier importé ({scn.get('n', '?')} commandes)"
+    else:
+        base = (f"{scn['n']} commandes, chariot de {scn['C']} articles, demande "
+                f"{'uniforme' if scn['demand'] == 'UDD' else 'par classes'}")
+    return f"{base}, parcours {'en S' if scn['routing'] == 's_shape' else 'au plus grand écart'}"
+
+
+@st.cache_data(show_spinner=False, max_entries=64)
+def _instance_from(demand: str, n: int, C: int, k: int, js: Optional[str]) -> Instance:
+    if js:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
+            f.write(js)
+        return load_instance(f.name)
+    return generate_instance(demand, n, C, k)
+
+
+def get_instance(scn: Dict[str, Any]) -> Instance:
+    return _instance_from(scn.get("demand", "UDD"), int(scn.get("n", 0)), int(scn.get("C", 0)),
+                          int(scn.get("k", 0)), scn.get("json"))
+
+
+def instance_json(inst: Instance) -> bytes:
+    tmp = Path(tempfile.gettempdir()) / f"obp_{inst.name}.json"
+    save_instance(inst, tmp)
+    return tmp.read_bytes()
+
+
+@st.cache_data(show_spinner=False, max_entries=256)
+def _run_cached(demand: str, n: int, C: int, k: int, js: Optional[str], routing: str,
+                spec: str, seed: int) -> Dict[str, Any]:
+    inst = _instance_from(demand, n, C, k, js)
+    row, sol = run_method(inst, routing, spec, seed=seed, return_solution=True)
+    cw = clarke_wright(Evaluator(inst, routing)).total
+    return dict(row=row, extra=json.loads(row["extra"]) if row.get("extra") else {},
+                trace=json.loads(row["trace"]),
+                batches=[sorted(b) for b in sol.nonempty()] if sol is not None else [],
+                cw=cw, impr=100.0 * (cw - row["total"]) / cw)
+
+
+def run(scn: Dict[str, Any], spec: str, seed: int = 0) -> Dict[str, Any]:
+    """Run one method on one scenario (cached: the same run is instantaneous the second time)."""
+    return _run_cached(scn.get("demand", "UDD"), int(scn.get("n", 0)), int(scn.get("C", 0)),
+                       int(scn.get("k", 0)), scn.get("json"), scn["routing"], spec, int(seed))
+
+
+# ------------------------------------------------------------ formatting
+def fr(x: float, d: int = 1) -> str:
+    """French number format: 12 345,6."""
+    s = f"{x:,.{d}f}"
+    return s.replace(",", " ").replace(".", ",")
+
+
+def pct(x: float, d: int = 1) -> str:
+    return fr(x, d) + " %"
+
+
+def secs(t: float) -> str:
+    return "< 0,1 s" if t < 0.1 else (fr(t, 1) + " s")
+
+
+# ------------------------------------------------------------ UI pieces
+# One fixed colour per method (validated for colour-blind readers); charts always
+# carry a legend or labels and a table, so colour is never the only cue.
+METHOD_COLORS = {"fcfs": "#e34948", "cw": "#1baf7a", "ts": "#2a78d6", "abhc": "#4a3aa7",
+                 "math_ts": "#eda100"}
+INK, MUTED, RACK, ROUTE, TAPE = "#14213D", "#5A6878", "#C9D1D9", "#1F5FBF", "#F2B705"
+
+CSS = """
+<style>
+:root {--ink:#14213D; --muted:#5A6878; --line:#D3DAE1; --paper:#FFFFFF; --floor:#F3F5F7;
+       --route:#1F5FBF; --tape:#F2B705; --tape-soft:#FFF4CC; --warn:#B3261E;}
+.block-container {padding-top: 1.4rem; padding-bottom: 3rem; max-width: 1240px;}
+h1, h2, h3, h4 {color: var(--ink); letter-spacing: -0.01em; font-variation-settings: "wdth" 82;}
+[data-testid="stMarkdownContainer"] p, [data-testid="stMarkdownContainer"] li {line-height: 1.6;}
+
+/* page header: title, one-sentence purpose, floor-marking rule */
+.ph {margin: 0.2rem 0 1.4rem 0; padding-bottom: 1rem; border-bottom: 1px solid var(--line);}
+.ph h1 {margin: 0; padding: 0; font-size: 2.6rem; line-height: 1.05;}
+.ph p {margin: .5rem 0 0 0; color: var(--muted); font-size: 1.05rem; max-width: 72ch;}
+.ph .mark {display:block; width: 56px; height: 6px; background: var(--tape); margin-bottom: .8rem;}
+
+/* statistics strip: one surface split by hairlines, the key figure marked with tape */
+.stats {display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); background: var(--paper);
+        border: 1px solid var(--line); border-radius: 10px; overflow: hidden;}
+.stat {padding: .9rem 1.1rem 1rem 1.1rem; border-left: 1px solid var(--line);}
+.stat:first-child {border-left: none;}
+.stat .lab {color: var(--muted); font-size: .86rem;}
+.stat .val {font-family: Archivo, sans-serif; font-variation-settings: "wdth" 85; font-weight: 700;
+            font-size: 1.75rem; color: var(--ink); line-height: 1.2; margin-top: .15rem;}
+.stat .sub {color: var(--muted); font-size: .84rem; margin-top: .1rem;}
+.stat.key {box-shadow: inset 0 -5px 0 var(--tape); background: #FFFCF0;}
+@media (max-width: 700px) {.stats {grid-template-columns: 1fr 1fr;}
+  .stat:nth-child(odd) {border-left: none;} .stat:nth-child(n+3) {border-top: 1px solid var(--line);}}
+
+/* explanation boxes */
+.note {background: var(--paper); border: 1px solid var(--line); border-left: 4px solid var(--route);
+       padding: .8rem 1rem; border-radius: 8px; color: var(--ink); font-size: .97rem; line-height: 1.6;}
+.note.key {border-left-color: var(--tape); background: #FFFCF0;}
+.note.warn {border-left-color: var(--warn);}
+
+/* small tags */
+.badge {display: inline-block; border-radius: 4px; padding: 1px 8px; font-size: .78rem; font-weight: 600;
+        background: #E6EBF0; color: var(--ink); margin: 0 6px 4px 0;}
+.badge.ours {background: var(--tape); color: var(--ink);}
+.badge.rec {background: var(--route); color: #FFFFFF;}
+
+/* empty states invite the next action */
+.empty {border: 2px dashed var(--line); border-radius: 12px; padding: 2.2rem 1.6rem; text-align: center;
+        color: var(--muted); background: rgba(255,255,255,.55);}
+.empty .t {display: block; color: var(--ink); font-size: 1.1rem; font-weight: 600; margin-bottom: .35rem;}
+.empty b {color: var(--ink);}
+
+/* method swatch in legends and tables */
+.sw {display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px;}
+
+.footer {margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--line); color: var(--muted);
+         font-size: .85rem;}
+[data-testid="stExpander"] details {background: var(--paper);}
+div[data-testid="stTabs"] button p {font-size: .95rem;}
+</style>
+"""
+
+
+def inject_css() -> None:
+    st.markdown(CSS, unsafe_allow_html=True)
+
+
+def _md(text: str) -> str:
+    return re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
+
+
+def page_header(title: str, lede: str = "") -> None:
+    """Title of a page and one sentence on what it is for."""
+    st.markdown(f'<div class="ph"><span class="mark"></span><h1>{title}</h1>'
+                f'{f"<p>{_md(lede)}</p>" if lede else ""}</div>', unsafe_allow_html=True)
+
+
+def kpi_row(items: List[Tuple[str, str, str, bool]]) -> None:
+    """Row of figures (label, value, comment, is_key) on one surface."""
+    cells = "".join(f'<div class="stat{" key" if acc else ""}"><div class="lab">{lab}</div>'
+                    f'<div class="val">{val}</div><div class="sub">{sub}</div></div>'
+                    for lab, val, sub, acc in items)
+    st.markdown(f'<div class="stats" style="--n:{len(items)}">{cells}</div>', unsafe_allow_html=True)
+
+
+def note(text: str, kind: str = "") -> None:
+    """Explanation box; **bold** markdown is kept. kind: '' (info), 'key', 'warn'."""
+    st.markdown(f'<div class="note {kind}">{_md(text)}</div>', unsafe_allow_html=True)
+
+
+def empty_state(title: str, text: str) -> None:
+    st.markdown(f'<div class="empty"><span class="t">{title}</span>{_md(text)}</div>', unsafe_allow_html=True)
+
+
+def footer() -> None:
+    st.markdown('<div class="footer">Projet CL02 – Université de Technologie de Troyes (automne 2026)<br>'
+                'Daniel Oliveira Fernandes · Tasnim Leseur · Antonio Pereira Queiroz</div>',
+                unsafe_allow_html=True)
+
+
+def log_run(scn: Dict[str, Any], spec: str, seed: int, origin: str) -> None:
+    """Add a finished calculation to the visitor's history (page « Mes résultats »)."""
+    hist = st.session_state.setdefault("history", [])
+    key = (scenario_key(scn), spec, seed)
+    hist[:] = [h for h in hist if h["key"] != key]
+    st.session_state["history_n"] = st.session_state.get("history_n", 0) + 1
+    hist.append(dict(key=key, n=st.session_state["history_n"], scn=scn, spec=spec, seed=seed, origin=origin))
+
+
+def badges(key: str) -> str:
+    m = METHODS[key]
+    out = f'<span class="badge">{m["family"]}</span><span class="badge">Temps : {m["speed"]}</span>'
+    if m.get("recommended"):
+        out += '<span class="badge rec">Recommandé pour commencer</span>'
+    return out
+
+
+NUM = st.column_config.NumberColumn
+
+
+def num_cols(df: pd.DataFrame) -> Dict[str, Any]:
+    """Column formats for result tables (decimal comma follows the reader's locale)."""
+    return {c: NUM(c, format="localized") for c in df.columns
+            if any(u in c for u in ("(%)", "(UL)", "Temps", "Écart"))}
+
+
+def runs_frame(runs: List[Tuple[str, Dict[str, Any]]]) -> pd.DataFrame:
+    """Table of (label, result) pairs, in French."""
+    rows = []
+    for label, r in runs:
+        row = r["row"]
+        rows.append({"Méthode": label,
+                     "Distance totale (UL)": round(row["total"], 1),
+                     "Gain vs C&W(ii) (%)": round(r["impr"], 2),
+                     "Tournées": row["n_batches"],
+                     "Temps (s)": round(row["time"], 2),
+                     "Itérations": str(int(row["iterations"])) if row["iterations"] else "–",
+                     "Solution vérifiée": "✅" if row.get("verified") else "—"})
+    return pd.DataFrame(rows)

@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "obp"
+version = "0.1.0"
+description = "Order batching: replication of Henn & Waescher (2012) + matheuristic (CL02)"
+requires-python = ">=3.9"
+dependencies = ["numpy", "pandas", "scipy>=1.9", "matplotlib"]
+
+[project.optional-dependencies]
+cplex = ["docplex", "cplex"]
+dev = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

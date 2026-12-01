@@ -1,0 +1,256 @@
+"""Reusable blocks: scenario form, method picker and result view."""
+from __future__ import annotations
+
+from typing import Any, Dict, Optional, Tuple
+
+import pandas as pd
+import streamlit as st
+
+from obp.geometry import Evaluator
+from obp.methods import DEFAULTS
+
+from .charts import convergence_chart, warehouse_chart
+from .common import (DEMANDS, EXACT_MAX_N, METHODS, PICK, PRESETS, ROUTINGS, badges, build_spec, fr,
+                     get_instance, instance_json, kpi_row, method_key, method_label, note, pct, secs)
+
+CUSTOM, UPLOAD = "Personnalisé", "Importer un fichier"
+
+
+# ------------------------------------------------------------- scenario
+def scenario_form(prefix: str, default: str = "Petite journée", routing: bool = True) -> Optional[Dict[str, Any]]:
+    """Form that defines a scenario (orders, cart capacity, demand, routing)."""
+    options = list(PRESETS) + [CUSTOM, UPLOAD]
+    choice = st.selectbox("Situation de départ", options, index=options.index(default),
+                          key=f"{prefix}_preset",
+                          help="Des situations prêtes à l’emploi. « Personnalisé » permet de tout régler ; "
+                               "« Importer » charge un fichier d’instance (.json).")
+    scn: Dict[str, Any]
+    if choice in PRESETS:
+        p = PRESETS[choice]
+        st.caption(p["text"])
+        scn = dict(demand=p["demand"], n=p["n"], C=p["C"], k=p["k"])
+    elif choice == CUSTOM:
+        n = st.slider("Nombre de commandes", 10, 100, 40, step=5, key=f"{prefix}_n",
+                      help="Commandes clients à préparer (chacune contient 5 à 25 articles).")
+        C = st.select_slider("Capacité du chariot (articles)", [30, 45, 60, 75], 45, key=f"{prefix}_C",
+                             help="Nombre maximal d’articles par tournée.")
+        demand = st.radio("Type de demande", list(DEMANDS), format_func=lambda d: DEMANDS[d],
+                          key=f"{prefix}_d")
+        k = st.number_input("Tirage des commandes (n°)", 0, 99, 0, key=f"{prefix}_k",
+                            help="Change le tirage aléatoire des commandes, à réglages égaux.")
+        scn = dict(demand=demand, n=int(n), C=int(C), k=int(k))
+    else:
+        up = st.file_uploader("Fichier d’instance (.json)", type=["json"], key=f"{prefix}_up",
+                              help="Un fichier d’instance téléchargé depuis cette application.")
+        if up is None:
+            st.caption("Déposez un fichier .json, ou choisissez une autre situation de départ.")
+            return None
+        js = up.getvalue().decode("utf-8")
+        scn = dict(json=js, demand="", n=0, C=0, k=0)
+        try:
+            inst = get_instance(scn)
+        except Exception as exc:                        # invalid file
+            st.error(f"Ce fichier n’est pas une instance valide ({exc}). Téléchargez une instance depuis la "
+                     "page « Données des instances » pour voir le format attendu.")
+            return None
+        scn.update(n=inst.n, C=inst.C, demand=inst.demand)
+    if routing:
+        scn["routing"] = st.radio(
+            "Parcours du préparateur", list(ROUTINGS), format_func=lambda r: ROUTINGS[r],
+            horizontal=True, key=f"{prefix}_routing",
+            help="En S : chaque allée visitée est traversée entièrement. Plus grand écart : le "
+                 "préparateur entre et ressort du même côté en évitant la plus grande partie vide.")
+    else:
+        scn["routing"] = "s_shape"
+    inst = get_instance(scn)
+    items = sum(inst.sizes)
+    st.caption(f"**{inst.n} commandes**, {items} articles en tout. Avec un chariot de {inst.C} articles, "
+               f"il faut au moins **{-(-items // inst.C)} tournées**.")
+    return scn
+
+
+# --------------------------------------------------------------- method
+def _method_option(k: str) -> str:
+    return PICK[k]
+
+
+def method_form(prefix: str, scn: Dict[str, Any], default: str = "ts",
+                keys: Optional[list] = None) -> Tuple[Optional[str], bool]:
+    """Method picker with a plain-language explanation and optional advanced settings."""
+    keys = keys or list(METHODS)
+    key = st.selectbox("Méthode de regroupement", keys, index=keys.index(default), key=f"{prefix}_method",
+                       format_func=_method_option,
+                       help="Classées de la plus simple à la plus poussée. Le guide méthodologique les "
+                            "explique une par une.")
+    m = METHODS[key]
+    st.markdown(badges(key), unsafe_allow_html=True)
+    st.markdown(f"{m['idea']}  \n*{m['analogy']}*")
+    d = DEFAULTS[key]
+    values: Dict[str, Any] = {}
+    time_limit = 0
+    ok = True
+    if key == "exact" and scn["n"] > EXACT_MAX_N:
+        st.warning(f"Le modèle exact essaie toutes les tournées possibles : il est limité à "
+                   f"{EXACT_MAX_N} commandes. Choisissez « Petite journée » ou un scénario personnalisé "
+                   f"plus petit.")
+        ok = False
+    if key == "math_ts":
+        values["sources"] = ["imp", "inc"]
+    if key in ("fcfs", "cw"):
+        return key, ok
+    with st.expander("Réglages avancés (facultatif)"):
+        st.caption("Les valeurs proposées conviennent à la plupart des journées.")
+        if key in ("ts", "math_ts"):
+            values["stop_factor"] = st.number_input(
+                "Arrêt après N × (nombre de commandes) itérations sans progrès", 5, 1000,
+                int(d["stop_factor"]), key=f"{prefix}_sf",
+                help="30 par défaut. Plus grand = recherche plus longue, souvent un peu meilleure.")
+            values["explore"] = st.selectbox("Exploration des modifications", ["ap", "best"],
+                                             format_func=lambda v: {"ap": "Aspiration Plus (par défaut)",
+                                                                    "best": "Toutes les modifications"}[v],
+                                             key=f"{prefix}_ex")
+        if key in ("abhc",):
+            values["attr"] = st.selectbox("Caractéristiques suivies", ["oo", "lex"], key=f"{prefix}_attr",
+                                          format_func=lambda v: {"oo": "Paires de commandes (par défaut)",
+                                                                 "lex": "Couples tournée / commande"}[v])
+        if key in ("ils1", "ils2"):
+            values["k"] = st.number_input("Modifications aléatoires par perturbation", 1, 20, int(d["k"]),
+                                          key=f"{prefix}_k")
+        if key == "math_ts":
+            src = st.multiselect("Tournées mémorisées", ["imp", "inc", "nei"], default=["imp", "inc"],
+                                 key=f"{prefix}_src",
+                                 format_func=lambda s: {"imp": "des meilleures solutions",
+                                                        "inc": "de toute la trajectoire",
+                                                        "nei": "des voisins proches"}[s],
+                                 help="Réglage conseillé : meilleures solutions + trajectoire.")
+            values["sources"] = [s for s in ("imp", "inc", "nei") if s in src]
+            if not src:
+                st.error("Choisissez au moins une source de tournées.")
+                ok = False
+            values["schedule"] = st.selectbox(
+                "Moment d’appel du solveur", ["end", "periodic", "stagnation"], key=f"{prefix}_sch",
+                format_func=lambda v: {"end": "Une fois, à la fin (recommandé)",
+                                       "periodic": "Toutes les 100 itérations",
+                                       "stagnation": "Après 50 itérations sans progrès"}[v])
+            values["spp_time_limit"] = st.number_input("Temps max. par appel du solveur (s)", 1, 120,
+                                                       int(d["spp_time_limit"]), key=f"{prefix}_spp")
+        if key == "exact":
+            values["time_limit"] = st.number_input("Temps max. du solveur (s)", 5, 600, 120, key=f"{prefix}_etl")
+        elif "time_limit" in d:
+            time_limit = st.number_input("Limite de temps (s, 0 = aucune)", 0, 600, 0, key=f"{prefix}_tl",
+                                         help="Utile pour les grands scénarios sur le serveur en ligne.")
+        seed = st.number_input("Graine aléatoire", 0, 9999, 0, key=f"{prefix}_seed",
+                               help="Même graine = même résultat.")
+        st.session_state[f"{prefix}_seedval"] = int(seed)
+    spec = build_spec(key, values, time_limit)
+    if key == "math_ts" and spec == "math_ts":            # all three sources ticked
+        spec = "math_ts"
+    return spec, ok
+
+
+def seed_of(prefix: str) -> int:
+    return int(st.session_state.get(f"{prefix}_seedval", 0))
+
+
+# --------------------------------------------------------------- result
+def interpretation(spec: str, res: Dict[str, Any]) -> str:
+    row = res["row"]
+    name = method_label(spec)
+    saved = res["cw"] - row["total"]
+    if abs(res["impr"]) < 1e-9:
+        txt = (f"**{name}** donne la solution de référence : {fr(row['total'], 0)} unités de longueur "
+               f"à parcourir en {row['n_batches']} tournées.")
+    elif res["impr"] > 0:
+        txt = (f"**{name}** fait marcher **{pct(res['impr'])} de moins** que la méthode de référence "
+               f"C&W(ii), soit **{fr(saved, 0)} unités de longueur** économisées, en "
+               f"{row['n_batches']} tournées.")
+    else:
+        txt = (f"**{name}** fait marcher **{pct(-res['impr'])} de plus** que la méthode de référence "
+               f"C&W(ii) : c’est le prix d’un regroupement sans optimisation.")
+    ex = res["extra"]
+    if "solver_calls" in ex:
+        gain = 100 * (ex["search_best"] - row["total"]) / ex["search_best"] if ex.get("search_best") else 0
+        limit = any(h.get("status") == "time_limit" for h in ex.get("solver_history", []))
+        if gain > 1e-9:
+            txt += (f" Le solveur a recombiné {ex.get('pool_size', '?')} tournées mémorisées et raccourci "
+                    f"la solution du tabou de **{pct(gain, 2)}**.")
+        else:
+            txt += (f" Le solveur n’a pas trouvé mieux que le tabou"
+                    f"{' dans le temps imparti' if limit else ''} : la solution du tabou est conservée.")
+    return txt
+
+
+def result_view(prefix: str, scn: Dict[str, Any], spec: str, res: Dict[str, Any]) -> None:
+    inst = get_instance(scn)
+    row = res["row"]
+    kpi_row([
+        ("Distance totale", fr(row["total"], 0) + " UL", "unités de longueur à parcourir", False),
+        ("Marche économisée", pct(res["impr"]),
+         "par rapport à la référence C&W(ii)" if res["impr"] >= 0 else "de plus que C&W(ii)", True),
+        ("Tournées", str(row["n_batches"]), f"chariot de {inst.C} articles", False),
+        ("Temps de calcul", secs(row["time"]),
+         f"{int(row['iterations'])} itérations" if row["iterations"] else "calcul direct", False),
+    ])
+    st.write("")
+    note(interpretation(spec, res), "key")
+    st.write("")
+    t1, t2, t3, t4 = st.tabs(["Plan de l’entrepôt", "Liste des tournées", "Progression du calcul",
+                              "En temps de marche"])
+    ev = Evaluator(inst, scn["routing"])
+    with t1:
+        nb = len(res["batches"])
+        if nb == 0:
+            st.caption("Pas de tournée à afficher.")
+        else:
+            c1, c2 = st.columns([5, 2], gap="medium")
+            with c2:
+                bi = st.number_input(f"Tournée affichée (1 à {nb})", 1, nb, 1, key=f"{prefix}_batch") \
+                    if nb > 1 else 1
+                batch = res["batches"][bi - 1]
+                items = sum(inst.sizes[j] for j in batch)
+                length = ev.length(frozenset(batch))
+                st.markdown(f"**Tournée {bi}**  \n{len(batch)} commandes : "
+                            f"{', '.join(str(j + 1) for j in batch)}")
+                st.progress(min(items / inst.C, 1.0), text=f"Chariot rempli : {items} / {inst.C} articles")
+                st.markdown(f"Longueur : **{fr(length, 1)} UL**")
+                st.caption("Survolez un point pour voir la commande et l’emplacement. Trait plein : aller ; "
+                           "pointillés : retour vers le dépôt ; points gris : articles des autres tournées.")
+            with c1:
+                st.altair_chart(warehouse_chart(inst, batch, scn["routing"]), width="content")
+    with t2:
+        bdf = pd.DataFrame([{"Tournée": i, "Commandes": ", ".join(str(j + 1) for j in b),
+                             "Articles": sum(inst.sizes[j] for j in b),
+                             "Remplissage": sum(inst.sizes[j] for j in b) / inst.C,
+                             "Longueur (UL)": round(ev.length(frozenset(b)), 1)}
+                            for i, b in enumerate(res["batches"], 1)])
+        st.dataframe(bdf, hide_index=True, width="stretch",
+                     column_config={"Remplissage": st.column_config.ProgressColumn(
+                         "Remplissage du chariot", format="percent", min_value=0, max_value=1),
+                         "Longueur (UL)": st.column_config.NumberColumn(format="localized")})
+        c1, c2, _ = st.columns([1, 1, 2])
+        c1.download_button("Télécharger les tournées (CSV)", bdf.to_csv(index=False).encode(), "tournees.csv",
+                           "text/csv", key=f"{prefix}_dlb", icon=":material/download:", width="stretch")
+        c2.download_button("Télécharger l’instance (JSON)", instance_json(inst), f"{inst.name}.json",
+                           "application/json", key=f"{prefix}_dli", icon=":material/download:", width="stretch")
+    with t3:
+        ch = convergence_chart([dict(label=method_label(spec), key=method_key(spec), res=res)], res["cw"])
+        if ch is None:
+            st.caption("Cette méthode construit sa solution en une fois : il n’y a pas de progression à "
+                       "montrer. Essayez la recherche tabou ou la matheuristique.")
+        else:
+            st.altair_chart(ch, width="stretch")
+            st.caption("Meilleure distance trouvée au fil du calcul. Une courbe qui descend vite puis s’aplatit "
+                       "signifie que l’essentiel du gain est obtenu rapidement.")
+    with t4:
+        c1, c2 = st.columns(2)
+        lu = c1.number_input("Longueur d’une unité (m)", 0.1, 5.0, 1.0, 0.1, key=f"{prefix}_lu",
+                             help="1 unité = la largeur d’un emplacement de stockage, souvent proche d’un mètre.")
+        v = c2.number_input("Vitesse de marche (km/h)", 1.0, 8.0, 3.6, 0.1, key=f"{prefix}_v")
+        saved_m = (res["cw"] - row["total"]) * lu
+        minutes = saved_m / (v * 1000 / 60)
+        total_min = row["total"] * lu / (v * 1000 / 60)
+        kpi_row([("Distance parcourue", fr(row["total"] * lu / 1000, 2) + " km", f"pour {inst.n} commandes", False),
+                 ("Temps de marche", fr(total_min, 0) + " min", "hors temps de prélèvement", False),
+                 ("Économie vs C&W(ii)" if saved_m >= 0 else "Surcoût vs C&W(ii)", fr(abs(minutes), 1) + " min",
+                  fr(abs(saved_m), 0) + " m de marche", True)])
+        st.caption("Hypothèses à ajuster. Sur une journée de plusieurs vagues de commandes, l’effet s’additionne.")
