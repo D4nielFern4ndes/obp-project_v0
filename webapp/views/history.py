@@ -7,8 +7,8 @@ import pandas as pd
 import streamlit as st
 
 from ..charts import method_bars, scatter_tradeoff
-from ..common import (empty_state, fr, footer, kpi_row, method_key, method_label, note, num_cols, page_header,
-                      pct, run, scenario_key, scenario_title)
+from ..common import (best_methods, empty_state, fr, footer, join_fr, kpi_row, method_key, method_label, note,
+                      num_cols, page_header, pct, run, scenario_key, scenario_title)
 from ..nav import go, link
 
 
@@ -52,14 +52,21 @@ def render() -> None:
     df = _rows(hist)
     days = list(dict.fromkeys(df["_day"]))
     best = df.loc[df.groupby("_day")["Distance totale (UL)"].idxmin()].set_index("_day").loc[days]
+    winners = {d: best_methods(df[df["_day"] == d]) for d in days}     # ties included
+    best["Méthode"] = [join_fr(winners[d]) for d in days]
     counts = df.groupby("_day")["Méthode"].nunique()
-    contested = best[best.index.map(lambda d: counts[d] >= 2)]       # days where at least two methods competed
-    if len(contested):
-        champ = contested["Méthode"].mode().iloc[0]
-        wins = int((contested["Méthode"] == champ).sum())
-        champ_kpi = ("Méthode la plus souvent meilleure", champ,
-                     f"{wins} journée{'s' if wins > 1 else ''} sur {len(contested)} où plusieurs méthodes ont été "
-                     "testées", True)
+    contested = [d for d in days if counts[d] >= 2]                   # days where at least two methods competed
+    if contested:
+        wins: Dict[str, int] = {}
+        for d in contested:
+            for m in winners[d]:                                     # a tie counts for every tied method
+                wins[m] = wins.get(m, 0) + 1
+        top = max(wins.values())
+        champs = [m for m, w in wins.items() if w == top]
+        champ_kpi = ("Méthode la plus souvent meilleure" if len(champs) == 1 else
+                     "Méthodes les plus souvent meilleures", join_fr(champs),
+                     f"meilleure{'s' if len(champs) > 1 else ''} sur {top} journée{'s' if top > 1 else ''} parmi "
+                     f"{len(contested)} où plusieurs méthodes ont été testées (ex æquo compris)", True)
     else:
         champ_kpi = ("Méthode la plus souvent meilleure", "–", "comparez au moins deux méthodes sur une journée",
                      True)
@@ -75,7 +82,7 @@ def render() -> None:
     tab = best.reset_index(drop=True)[["Journée", "Méthode", "Distance totale (UL)", "Tournées", "Temps (s)",
                                        "Gain du regroupement (%)"]]
     tab.insert(1, "Méthodes testées", [int((df["_day"] == d).sum()) for d in days])
-    tab = tab.rename(columns={"Méthode": "Meilleure méthode"})
+    tab = tab.rename(columns={"Méthode": "Meilleure(s) méthode(s)"})
     st.dataframe(tab, hide_index=True, width="stretch", column_config=num_cols(tab))
 
     st.markdown("### Le détail d’une journée")
@@ -91,10 +98,16 @@ def render() -> None:
              "méthodes dans « Comparer des scénarios ».")
     else:
         first = sub.iloc[0]
+        tied = winners[day]
         quick = sub[sub["Distance totale (UL)"] <= first["Distance totale (UL)"] * 1.002].sort_values("Temps (s)").iloc[0]
-        txt = (f"Sur cette journée, **{first['Méthode']}** donne la distance totale la plus courte "
-               f"({fr(first['Distance totale (UL)'], 0)} UL en {first['Tournées']} tournées).")
-        if quick["Méthode"] != first["Méthode"]:
+        if len(tied) == 1:
+            txt = (f"Sur cette journée, **{first['Méthode']}** donne la distance totale la plus courte "
+                   f"({fr(first['Distance totale (UL)'], 0)} UL en {first['Tournées']} tournées).")
+        else:
+            txt = (f"Sur cette journée, {join_fr([f'**{m}**' for m in tied])} donnent ex æquo la distance totale la "
+                   f"plus courte ({fr(first['Distance totale (UL)'], 0)} UL) ; la plus rapide est **{tied[0]}**.")
+            first = sub[sub["Méthode"] == tied[0]].iloc[0]
+        if quick["Méthode"] not in tied:
             txt += (f" **{quick['Méthode']}** fait presque aussi bien (à moins de 0,2 %) en "
                     f"{fr(quick['Temps (s)'], 2)} s au lieu de {fr(first['Temps (s)'], 2)} s.")
         note(txt, "key")

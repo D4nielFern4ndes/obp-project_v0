@@ -197,6 +197,20 @@ def fr(x: float, d: int = 1) -> str:
     return s.replace(",", " ").replace(".", ",")
 
 
+def join_fr(names: List[str]) -> str:
+    """'A', 'A et B', 'A, B et C'."""
+    names = list(names)
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " et " + names[-1]
+
+
+def best_methods(df: pd.DataFrame, value: str = "Distance totale (UL)", label: str = "Méthode") -> List[str]:
+    """Every method that reaches the shortest distance (ties included), fastest first when a time is known."""
+    top = df[df[value] <= df[value].min() + 1e-6]
+    if "Temps (s)" in top.columns:
+        top = top.sort_values("Temps (s)", kind="stable")
+    return list(dict.fromkeys(top[label]))
+
+
 def pct(x: float, d: int = 1) -> str:
     return fr(x, d) + " %"
 

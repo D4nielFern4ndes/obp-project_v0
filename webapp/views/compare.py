@@ -7,9 +7,9 @@ import pandas as pd
 import streamlit as st
 
 from ..charts import convergence_chart, lines_by_method, method_bars, scatter_tradeoff
-from ..common import (DEMANDS, EXACT_MAX_C, EXACT_MAX_N, METHODS, ROUTINGS, SPEC_DEFAULT, empty_state, fr, footer, kpi_row, loader, log_run,
-                      method_key, method_label, note, num_cols, page_header, pct, run, runs_frame,
-                      scenario_title, secs)
+from ..common import (DEMANDS, EXACT_MAX_C, EXACT_MAX_N, METHODS, ROUTINGS, SPEC_DEFAULT, best_methods, empty_state,
+                      footer, fr, join_fr, kpi_row, loader, log_run, method_key, method_label, note, num_cols,
+                      page_header, pct, run, runs_frame, scenario_title, secs)
 from ..nav import link
 from ..widgets import method_form, scenario_form
 
@@ -77,15 +77,21 @@ def _methods_tab() -> None:
         keys = [kmap[m] for m in df["Méthode"]]
         best = df.iloc[0]
         worst = df.iloc[-1]
+        tied = best_methods(df)                         # all methods with the shortest distance
+        top = df[df["Méthode"].isin(tied)]
+        tours = sorted(set(top["Tournées"]))
         near = df[df["Distance totale (UL)"] <= best["Distance totale (UL)"] * 1.002].sort_values("Temps (s)").iloc[0]
+        if near["Méthode"] in tied:
+            near_txt = "la meilleure, et la plus rapide" if len(tied) == 1 else "la plus rapide des meilleures"
+        else:
+            near_txt = f"à moins de 0,2 % de la meilleure, en {secs(near['Temps (s)'])}"
         st.markdown("### Résultat de la comparaison")
         st.caption(scenario_title(last["scn"]))
         kpi_row([
-            ("Meilleure méthode", best["Méthode"], f"{fr(best['Distance totale (UL)'], 0)} UL en "
-             f"{best['Tournées']} tournées", True),
-            ("Meilleur compromis", near["Méthode"],
-             "la meilleure, et la plus rapide" if near["Méthode"] == best["Méthode"]
-             else f"à moins de 0,2 % de la meilleure, en {secs(near['Temps (s)'])}", False),
+            ("Meilleure méthode" if len(tied) == 1 else f"Meilleures méthodes, ex æquo ({len(tied)})",
+             join_fr(tied), f"{fr(best['Distance totale (UL)'], 0)} UL"
+             + (f" en {tours[0]} tournées" if len(tours) == 1 else ""), True),
+            ("Meilleur compromis", near["Méthode"], near_txt, False),
             ("Écart avec la moins bonne", pct(worst["Écart au meilleur (%)"]),
              f"de marche en plus avec {worst['Méthode']}", False),
         ])
@@ -243,8 +249,8 @@ def _sensitivity_tab() -> None:
                  f"**{pct(a['Gain du regroupement (%)'])}** à **{pct(b['Gain du regroupement (%)'])}**.")
             st.write("")
         if len(last["meths"]) > 1:
-            winners = df.loc[df.groupby(last["pname"], sort=False)["Distance totale (UL)"].idxmin()]
-            parts = [f"{w[last['pname']]} : **{w['Méthode']}**" for _, w in winners.iterrows()]
+            parts = [f"{v} : **{join_fr(best_methods(g))}**" + (" (ex æquo)" if len(best_methods(g)) > 1 else "")
+                     for v, g in df.groupby(last["pname"], sort=False)]
             note("**Meilleure méthode pour chaque valeur.** " + " · ".join(parts) + ".", "key")
             st.write("")
         st.dataframe(df, hide_index=True, width="stretch", column_config=num_cols(df))
