@@ -15,6 +15,23 @@ for p in (ROOT / "src", ROOT):                # package obp + package webapp, sa
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+
+def _drop_stale_modules() -> None:
+    """After a new commit, Streamlit Cloud re-runs this script but keeps the old ``webapp`` and ``obp``
+    modules in memory, so a name added in the new code cannot be imported.  When a source file has
+    changed since the modules were loaded, forget them so that they are imported again."""
+    files = sorted([*(ROOT / "webapp").rglob("*.py"), *(ROOT / "src" / "obp").rglob("*.py")])
+    stamp = tuple((str(f), f.stat().st_mtime_ns, f.stat().st_size) for f in files)
+    loaded = sys.modules.get("webapp")
+    if loaded is not None and getattr(loaded, "_source_stamp", None) != stamp:
+        for name in [m for m in sys.modules if m.split(".")[0] in ("webapp", "obp")]:
+            del sys.modules[name]
+    import webapp
+    webapp._source_stamp = stamp
+
+
+_drop_stale_modules()
+
 import streamlit as st  # noqa: E402
 
 st.set_page_config(page_title="Order batching – CL02", page_icon="📦",
