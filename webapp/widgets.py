@@ -10,10 +10,11 @@ from obp.geometry import Evaluator
 from obp.methods import DEFAULTS
 
 from .charts import convergence_chart, warehouse_chart
+from .picking import picking_frame, printable_html
 from .common import (DEMANDS, EXACT_MAX_C, EXACT_MAX_N, MAX_C, MAX_N, METHODS, MIN_C, MIN_N, PICK, PRESETS,
-                     preset_label,
-                     ROUTINGS, badges, build_spec, dcol, fmt_ul, fmt_walk, fr, to_disp, units, walk_minutes,
-                     get_instance, instance_json, kpi_row, method_key, method_label, note, pct, secs)
+                     ROUTINGS, badges, build_spec, dcol, dunit, fmt_ul, fmt_walk, fr, get_instance, instance_json,
+                     kpi_row, method_key, method_label, note, pct, preset_label, scenario_title, secs, to_disp,
+                     units, walk_minutes)
 
 CUSTOM, UPLOAD = "Personnalisé", "Importer un fichier"
 
@@ -183,6 +184,51 @@ def interpretation(spec: str, res: Dict[str, Any], n_orders: int) -> str:
     return txt
 
 
+def _picking_tab(prefix: str, scn: Dict[str, Any], spec: str, res: Dict[str, Any]) -> None:
+    """Stop-by-stop list of each tour, with CSV and printable exports."""
+    inst = get_instance(scn)
+    batches = res["batches"]
+    if not batches:
+        st.caption("Pas de tournée à afficher.")
+        return
+    nb = len(batches)
+    ev = Evaluator(inst, scn["routing"])
+    DP = dcol("Distance parcourue")
+    c1, c2 = st.columns([1, 2], vertical_alignment="bottom")
+    bi = c1.selectbox("Tournée", range(1, nb + 1), key=f"{prefix}_pick",
+                      format_func=lambda i: f"Tournée {i} sur {nb}")
+    batch = batches[bi - 1]
+    df = picking_frame(inst, batch, scn["routing"], to_disp, dunit())
+    length = ev.length(frozenset(batch))
+    c2.markdown(f"**{len(df)} arrêts**, {sum(inst.sizes[j] for j in batch)} articles, commandes "
+                f"{', '.join(str(j + 1) for j in batch)} : {fmt_ul(length)}, environ {fmt_walk(length)} de marche.")
+    st.dataframe(df, hide_index=True, width="stretch", height=min(460, 38 + 35 * len(df)),
+                 column_config={DP: st.column_config.NumberColumn(format="localized"),
+                                "Adresse": st.column_config.TextColumn(
+                                    help="Allée, côté (G = gauche, D = droite) et emplacement compté depuis "
+                                         "l’allée avant (01 = le plus proche du dépôt).")})
+    st.caption("Le préparateur suit les arrêts dans l’ordre, puis revient au dépôt. « Côté » : rayonnage à gauche "
+               "ou à droite de l’allée en regardant vers le fond de l’entrepôt ; « Emplacement » : compté depuis "
+               "l’avant de l’allée.")
+    frames = [picking_frame(inst, b, scn["routing"], to_disp, dunit()) for b in batches]
+    allcsv = pd.concat([f.assign(Tournée=i) for i, f in enumerate(frames, 1)], ignore_index=True)
+    allcsv = allcsv[["Tournée"] + [c for c in allcsv.columns if c != "Tournée"]]
+    sheets = printable_html(
+        "Feuilles de picking", f"{scenario_title(scn)} · méthode : {method_label(spec)}",
+        [dict(n=i, of=nb, frame=f, orders=", ".join(str(j + 1) for j in b), items=sum(inst.sizes[j] for j in b),
+              length=fmt_ul(ev.length(frozenset(b))), walk=fmt_walk(ev.length(frozenset(b))))
+         for i, (b, f) in enumerate(zip(batches, frames), 1)])
+    d1, d2, d3 = st.columns(3)
+    d1.download_button("Feuilles à imprimer (toutes)", sheets.encode("utf-8"), "feuilles_picking.html", "text/html",
+                       key=f"{prefix}_dlh", icon=":material/print:", width="stretch",
+                       help="Une page par tournée, avec une case à cocher par arrêt. Ouvrez le fichier dans le "
+                            "navigateur, puis Imprimer ou Enregistrer en PDF.")
+    d2.download_button("Toutes les tournées (CSV)", allcsv.to_csv(index=False).encode(), "picking_toutes.csv",
+                       "text/csv", key=f"{prefix}_dlp", icon=":material/download:", width="stretch")
+    d3.download_button(f"Tournée {bi} (CSV)", df.to_csv(index=False).encode(), f"picking_tournee_{bi}.csv",
+                       "text/csv", key=f"{prefix}_dl1", icon=":material/download:", width="stretch")
+
+
 def result_view(prefix: str, scn: Dict[str, Any], spec: str, res: Dict[str, Any]) -> None:
     inst = get_instance(scn)
     row = res["row"]
@@ -198,8 +244,8 @@ def result_view(prefix: str, scn: Dict[str, Any], spec: str, res: Dict[str, Any]
     st.write("")
     note(interpretation(spec, res, inst.n), "key")
     st.write("")
-    t1, t2, t3, t4 = st.tabs(["Plan de l’entrepôt", "Liste des tournées", "Progression du calcul",
-                              "En temps de marche"])
+    t1, tp, t2, t3, t4 = st.tabs(["Plan de l’entrepôt", "Liste de picking", "Liste des tournées",
+                                  "Progression du calcul", "En temps de marche"])
     ev = Evaluator(inst, scn["routing"])
     with t1:
         nb = len(res["batches"])
@@ -217,10 +263,15 @@ def result_view(prefix: str, scn: Dict[str, Any], spec: str, res: Dict[str, Any]
                             f"{', '.join(str(j + 1) for j in batch)}")
                 st.progress(min(items / inst.C, 1.0), text=f"Chariot rempli : {items} / {inst.C} articles")
                 st.markdown(f"Longueur : **{fmt_ul(length)}**, environ {fmt_walk(length)} de marche")
+                nums = st.toggle("Numéros d’arrêt", value=True, key=f"{prefix}_nums",
+                                 help="Affiche sur le plan l’ordre dans lequel les emplacements sont visités.")
                 st.caption("Survolez un point pour voir la commande et l’emplacement. Trait plein : aller ; "
-                           "pointillés : retour vers le dépôt ; points gris : articles des autres tournées.")
+                           "pointillés : retour vers le dépôt ; points gris : articles des autres tournées. "
+                           "L’ordre détaillé est dans l’onglet « Liste de picking ».")
             with c1:
-                st.altair_chart(warehouse_chart(inst, batch, scn["routing"]), width="content")
+                st.altair_chart(warehouse_chart(inst, batch, scn["routing"], numbers=nums), width="content")
+    with tp:
+        _picking_tab(prefix, scn, spec, res)
     with t2:
         bdf = pd.DataFrame([{"Tournée": i, "Commandes": ", ".join(str(j + 1) for j in b),
                              "Articles": sum(inst.sizes[j] for j in b),
