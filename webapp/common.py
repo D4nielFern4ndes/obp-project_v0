@@ -10,6 +10,7 @@ import json
 import re
 import tempfile
 from pathlib import Path
+from collections.abc import Mapping
 from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
@@ -18,6 +19,8 @@ import streamlit as st
 from obp.geometry import Evaluator, Warehouse
 from obp.instance import Instance, generate_instance, load_instance, save_instance
 from obp.methods import DEFAULTS, run_method
+
+from .i18n import LANGS, is_en, lang, num, pct_txt, t, tcol, tcols  # noqa: F401  (re-exported for the pages)
 
 ROOT = Path(__file__).resolve().parent.parent
 REPO_URL = "https://github.com/D4nielFern4ndes/obp-project"
@@ -32,8 +35,24 @@ PALETTE = {"teal": "#1F5FBF", "navy": "#14213D", "orange": "#EDA100", "grey": "#
            "green": "#1baf7a", "light": "#E6EBF0"}
 
 # --------------------------------------------------------------- methods
-# key -> description used everywhere in the interface (plain French)
-METHODS: Dict[str, Dict[str, Any]] = {
+class LangDict(Mapping):
+    """A mapping that answers in the language of the interface (same keys in both languages)."""
+
+    def __init__(self, fr: Dict[str, Any], en: Dict[str, Any]):
+        self._fr, self._en = fr, en
+
+    def __getitem__(self, key):
+        return (self._en if is_en() else self._fr)[key]
+
+    def __iter__(self):
+        return iter(self._fr)
+
+    def __len__(self):
+        return len(self._fr)
+
+
+# key -> description used everywhere in the interface (plain French / plain English)
+METHODS_FR: Dict[str, Dict[str, Any]] = {
     "fcfs": dict(name="Premier arrivé, premier servi (FCFS)", short="FCFS", family="Règle simple",
                  speed="instantané",
                  idea="Les commandes sont regroupées dans l’ordre où elles arrivent, tant que le chariot n’est pas plein.",
@@ -80,7 +99,53 @@ METHODS: Dict[str, Dict[str, Any]] = {
                   analogy="Essayer toutes les combinaisons : parfait, mais impossible dès que le problème grandit.",
                   role=f"Pour connaître la meilleure solution possible sur un petit cas (jusqu’à {EXACT_MAX_N} commandes et un chariot de {EXACT_MAX_C} articles)."),
 }
-PICK = {"fcfs": "Premier arrivé, premier servi", "cw": "Économies C&W(ii)", "ls": "Recherche locale", "ils1": "Recherche locale itérée 1", "ils2": "Recherche locale itérée 2", "ts": "Recherche tabou (conseillée)", "abhc": "ABHC", "math_ts": "Matheuristique (tabou + solveur)", "exact": "Modèle exact (petites journées)"}
+METHODS_EN: Dict[str, Dict[str, Any]] = {
+    "fcfs": dict(name="First come, first served (FCFS)", short="FCFS", family="Simple rule", speed="instant",
+                 idea="Orders are grouped in the order they arrive, as long as the cart is not full.",
+                 analogy="Like filling boxes in the order of the pile, without looking at where the items are.",
+                 role="Useful as a point of comparison: it shows what thoughtless batching costs."),
+    "cw": dict(name="Clarke & Wright savings (C&W(ii))", short="C&W(ii)", family="Constructive heuristic",
+               speed="instant",
+               idea="Pairs of orders that save the most walking are grouped first, then the savings are recomputed after each grouping.",
+               analogy="Putting together customers who live on the same street.",
+               role="When an immediate answer is needed: already much better than batching in order of arrival."),
+    "ls": dict(name="Local search (LS)", short="Local search", family="Improvement", speed="< 1 s",
+               idea="Starts from C&W(ii) and tries every swap or move of an order between two tours; keeps the best one as long as it improves.",
+               analogy="Touching up a schedule cell by cell until no change helps any more.",
+               role="To improve C&W(ii) in a fraction of a second; it soon stops at the first “local optimum”."),
+    "ils1": dict(name="Iterated local search (ILS-1)", short="ILS-1", family="Metaheuristic", speed="10–20 s",
+                 idea="Alternates local search and small random perturbations to escape local optima (starts from FCFS).",
+                 analogy="When stuck, shake the solution a little and start again.",
+                 role="When a few seconds are available and you start from scratch."),
+    "ils2": dict(name="Iterated local search (ILS-2)", short="ILS-2", family="Metaheuristic", speed="5–15 s",
+                 idea="Same principle as ILS-1, but starting from C&W(ii).",
+                 analogy="Shaking a solution that is already good.",
+                 role="When a few seconds are available and you want to improve a solution that is already good."),
+    "ts": dict(name="Tabu search (TS)", short="Tabu", family="Metaheuristic", speed="2–10 s", recommended=True,
+               idea="At each step, the best possible change is made, even if it is slightly worse, and going back is forbidden for a while (tabu list).",
+               analogy="A hiker who refuses to take the paths he has just walked, so as not to go round in circles.",
+               role="The best place to start: a very good balance between quality and computing time."),
+    "abhc": dict(name="ABHC (Attribute-Based Hill Climber)", short="ABHC", family="Metaheuristic", speed="5–20 s",
+                 idea="Accepts a new solution only if it is the best ever seen for at least one of its features (e.g. two orders in the same tour).",
+                 analogy="Keeping a record per category and moving on only when a record is beaten.",
+                 role="An alternative to tabu search, with almost no settings."),
+    "math_ts": dict(name="Matheuristic (tabu + solver)", short="Matheuristic", family="Matheuristic",
+                    speed="10–40 s",
+                    idea="Tabu search remembers the good tours it meets; an optimisation solver then picks the best combination of these tours.",
+                    analogy="Keeping the best pieces of several puzzles and letting a computer assemble the best one.",
+                    role="When every metre counts and you can wait a little: never worse than tabu search alone."),
+    "exact": dict(name="Exact model (small instances)", short="Exact", family="Exact optimisation",
+                  speed="variable", exact=True,
+                  idea="Lists every possible tour and lets a solver pick the optimal combination.",
+                  analogy="Trying every combination: perfect, but impossible as soon as the problem grows.",
+                  role=f"To know the best possible solution on a small case (up to {EXACT_MAX_N} orders and a cart of {EXACT_MAX_C} items)."),
+}
+METHODS = LangDict(METHODS_FR, METHODS_EN)
+PICK_EN = {"fcfs": "First come, first served", "cw": "C&W(ii) savings", "ls": "Local search",
+           "ils1": "Iterated local search 1", "ils2": "Iterated local search 2", "ts": "Tabu search (recommended)",
+           "abhc": "ABHC", "math_ts": "Matheuristic (tabu + solver)", "exact": "Exact model (small days)"}
+PICK_FR = {"fcfs": "Premier arrivé, premier servi", "cw": "Économies C&W(ii)", "ls": "Recherche locale", "ils1": "Recherche locale itérée 1", "ils2": "Recherche locale itérée 2", "ts": "Recherche tabou (conseillée)", "abhc": "ABHC", "math_ts": "Matheuristique (tabou + solveur)", "exact": "Modèle exact (petites journées)"}
+PICK = LangDict(PICK_FR, PICK_EN)
 SPEC_DEFAULT = {"math_ts": "math_ts:sources=imp+inc"}      # recommended setting
 
 
@@ -123,28 +188,48 @@ def build_spec(name: str, values: Dict[str, Any], time_limit: float = 0) -> str:
 
 # ------------------------------------------------------------- scenarios
 PRESETS: Dict[str, Dict[str, Any]] = {
-    "Petite journée": dict(demand="UDD", n=30, C=45, k=3,
-                           text="Demande uniforme. Idéal pour découvrir l’outil : résultats en quelques secondes."),
-    "Journée type": dict(demand="UDD", n=60, C=45, k=0,
-                         text="Demande uniforme : une journée ordinaire."),
-    "Grand chariot": dict(demand="UDD", n=60, C=75, k=0,
-                          text="Un chariot plus grand : moins de tournées, chacune plus longue."),
-    "Produits populaires": dict(demand="CBD", n=60, C=45, k=0,
-                                text="Demande par classes : 10 % des produits font la moitié de la demande et sont rangés près du dépôt."),
-    "Pic d’activité": dict(demand="UDD", n=100, C=45, k=0,
-                           text="Un gros volume : les méthodes avancées prennent plus de temps."),
+    "Petite journée": dict(demand="UDD", n=30, C=45, k=3, en="Small day",
+                           text="Demande uniforme. Idéal pour découvrir l’outil : résultats en quelques secondes.",
+                           text_en="Uniform demand. Ideal to discover the tool: results in a few seconds."),
+    "Journée type": dict(demand="UDD", n=60, C=45, k=0, en="Typical day",
+                         text="Demande uniforme : une journée ordinaire.",
+                         text_en="Uniform demand: an ordinary day."),
+    "Grand chariot": dict(demand="UDD", n=60, C=75, k=0, en="Large cart",
+                          text="Un chariot plus grand : moins de tournées, chacune plus longue.",
+                          text_en="A larger cart: fewer tours, each one longer."),
+    "Produits populaires": dict(demand="CBD", n=60, C=45, k=0, en="Popular products",
+                                text="Demande par classes : 10 % des produits font la moitié de la demande et sont rangés près du dépôt.",
+                                text_en="Class-based demand: 10% of the products make half of the demand and are stored near the depot."),
+    "Pic d’activité": dict(demand="UDD", n=100, C=45, k=0, en="Peak day",
+                           text="Un gros volume : les méthodes avancées prennent plus de temps.",
+                           text_en="A large volume: the advanced methods take longer."),
 }
+
+
+def preset_name(name: str) -> str:
+    p = PRESETS.get(name)
+    return p["en"] if (p and is_en()) else name
+
+
+def preset_text(name: str) -> str:
+    p = PRESETS[name]
+    return p["text_en"] if is_en() else p["text"]
 
 
 def preset_label(name: str) -> str:
     """'Petite journée — 30 commandes, chariot de 45' for the scenario lists."""
     p = PRESETS.get(name)
-    return f"{name} — {p['n']} commandes, chariot de {p['C']}" if p else name
+    if not p:
+        return name
+    return t(f"{name} — {p['n']} commandes, chariot de {p['C']}", f"{p['en']} — {p['n']} orders, cart of {p['C']}")
 
 
-ROUTINGS = {"s_shape": "En S (S-shape)", "largest_gap": "Plus grand écart (largest gap)"}
-DEMANDS = {"UDD": "Uniforme (tous les produits aussi demandés)",
-           "CBD": "Par classes (quelques produits très demandés)"}
+ROUTINGS = LangDict({"s_shape": "En S (S-shape)", "largest_gap": "Plus grand écart (largest gap)"},
+                    {"s_shape": "S-shape", "largest_gap": "Largest gap"})
+DEMANDS = LangDict({"UDD": "Uniforme (tous les produits aussi demandés)",
+                    "CBD": "Par classes (quelques produits très demandés)"},
+                   {"UDD": "Uniform (every product equally requested)",
+                    "CBD": "Class-based (a few products in high demand)"})
 
 
 def wh_of(scn: Dict[str, Any]) -> Tuple[int, int]:
@@ -161,6 +246,8 @@ def scenario_key(scn: Dict[str, Any]) -> str:
 
 
 def demand_label(code: str) -> str:
+    if is_en():
+        return {"UDD": "uniform", "CBD": "class-based", "IMPORT": "your orders"}.get(code, code)
     return {"UDD": "uniforme", "CBD": "par classes", "IMPORT": "vos commandes"}.get(code, code)
 
 
@@ -177,15 +264,19 @@ def order_namer(scn: Dict[str, Any]):
 
 def scenario_title(scn: Dict[str, Any]) -> str:
     if scn.get("json"):
-        src = scn.get("fname") or "fichier importé"
-        base = f"Vos commandes ({src}) : {scn.get('n', '?')} commandes, chariot de {scn.get('C', '?')} articles"
+        src = scn.get("fname") or t("fichier importé", "imported file")
+        base = t(f"Vos commandes ({src}) : {scn.get('n', '?')} commandes, chariot de {scn.get('C', '?')} articles",
+                 f"Your orders ({src}): {scn.get('n', '?')} orders, cart of {scn.get('C', '?')} items")
     else:
-        base = (f"{scn['n']} commandes, chariot de {scn['C']} articles, demande "
-                f"{'uniforme' if scn['demand'] == 'UDD' else 'par classes'}")
+        base = t(f"{scn['n']} commandes, chariot de {scn['C']} articles, demande {demand_label(scn['demand'])}",
+                 f"{scn['n']} orders, cart of {scn['C']} items, {demand_label(scn['demand'])} demand")
         a, sl = wh_of(scn)
         if (a, sl) != (AISLES_DEFAULT, SLOTS_DEFAULT):
-            base += f", entrepôt de {a} allées × {2 * sl} emplacements"
-    return f"{base}, parcours {'en S' if scn['routing'] == 's_shape' else 'au plus grand écart'}"
+            base += t(f", entrepôt de {a} allées × {2 * sl} emplacements",
+                      f", warehouse of {a} aisles × {2 * sl} locations")
+    s_shape = scn["routing"] == "s_shape"
+    return base + t(f", parcours {'en S' if s_shape else 'au plus grand écart'}",
+                    f", {'S-shape' if s_shape else 'largest gap'} routing")
 
 
 @st.cache_data(show_spinner=False, max_entries=64)
@@ -241,9 +332,8 @@ def run(scn: Dict[str, Any], spec: str, seed: int = 0) -> Dict[str, Any]:
 
 # ------------------------------------------------------------ formatting
 def fr(x: float, d: int = 1) -> str:
-    """French number format: 12 345,6."""
-    s = f"{x:,.{d}f}"
-    return s.replace(",", " ").replace(".", ",")
+    """Number in the format of the interface language: 12 345,6 (French) or 12,345.6 (English)."""
+    return num(x, d)
 
 
 # ------------------------------------------------------------------ units
@@ -257,7 +347,7 @@ def units() -> Dict[str, Any]:
 
 
 def dunit() -> str:
-    return "m" if units()["mode"] == "m" else "UL"
+    return "m" if units()["mode"] == "m" else t("UL", "LU")
 
 
 def dcol(base: str) -> str:
@@ -271,8 +361,8 @@ def to_disp(x_ul: float) -> float:
 
 def fmt_d(v: float) -> str:
     """Format a distance already in the display unit: '5,20 km', '459 m' or '5 198 UL'."""
-    if dunit() == "UL":
-        return f"{fr(v, 0)} UL"
+    if units()["mode"] != "m":
+        return f"{fr(v, 0)} {dunit()}"
     return f"{fr(v / 1000, 2)} km" if abs(v) >= 1000 else f"{fr(v, 0)} m"
 
 
@@ -295,9 +385,12 @@ def warehouse_text(inst: Instance) -> str:
     """One-line description of the warehouse of an instance."""
     wh = inst.wh
     per = 2 * wh.slots_per_side
-    return (f"**{wh.n_aisles} allées** de **{per} emplacements** ({wh.slots_per_side} de chaque côté), soit "
-            f"**{wh.n_aisles * per} emplacements** ; allées de {fmt_ul(wh.aisle_length)}, "
-            f"{fmt_ul(wh.aisle_spacing)} entre deux allées.")
+    return t(f"**{wh.n_aisles} allées** de **{per} emplacements** ({wh.slots_per_side} de chaque côté), soit "
+             f"**{wh.n_aisles * per} emplacements** ; allées de {fmt_ul(wh.aisle_length)}, "
+             f"{fmt_ul(wh.aisle_spacing)} entre deux allées.",
+             f"**{wh.n_aisles} aisles** of **{per} locations** ({wh.slots_per_side} on each side), i.e. "
+             f"**{wh.n_aisles * per} locations**; aisles of {fmt_ul(wh.aisle_length)}, "
+             f"{fmt_ul(wh.aisle_spacing)} between two aisles.")
 
 
 def _units_changed(field: str) -> None:
@@ -308,23 +401,60 @@ def units_control() -> None:
     """Popover to choose how distances are shown (used in every page header)."""
     u = units()       # the current values are passed to each widget (a value preset in session state is
     #                   not shown by number inputs inside a popover)
-    with st.popover("Unités", icon=":material/straighten:", width="stretch"):
-        st.radio("Afficher les distances en", ["m", "UL"], index=["m", "UL"].index(u["mode"]), key="u_mode_w",
-                 on_change=_units_changed, args=("mode",), horizontal=True,
-                 format_func=lambda m: {"m": "mètres et kilomètres", "UL": "unités de longueur (UL)"}[m])
-        st.number_input("Largeur d’un emplacement (m)", 0.3, 5.0, value=float(u["mpu"]), step=0.1, key="u_mpu_w",
-                        on_change=_units_changed, args=("mpu",),
-                        help="1 UL = la largeur d’un emplacement de stockage. Sert à convertir les distances en mètres.")
-        st.number_input("Vitesse de marche (km/h)", 1.0, 8.0, value=float(u["kmh"]), step=0.1, key="u_kmh_w",
-                        on_change=_units_changed, args=("kmh",),
-                        help="Sert à estimer le temps de marche ; 3,6 km/h = 1 m par seconde, avec un chariot.")
-        st.caption("Ces réglages changent seulement l’affichage : les tournées calculées restent les mêmes.")
+    with st.popover(t("Unités", "Units"), icon=":material/straighten:"):
+        st.radio(t("Afficher les distances en", "Show distances in"), ["m", "UL"],
+                 **keep("u_mode_w", index=["m", "UL"].index(u["mode"])), key="u_mode_w", on_change=_units_changed, args=("mode",),
+                 horizontal=True,
+                 format_func=lambda m: {"m": t("mètres et kilomètres", "metres and kilometres"),
+                                        "UL": t("unités de longueur (UL)", "length units (LU)")}[m])
+        st.number_input(t("Largeur d’un emplacement (m)", "Width of a location (m)"), 0.3, 5.0,
+                        value=float(u["mpu"]), step=0.1, key="u_mpu_w", on_change=_units_changed, args=("mpu",),
+                        help=t("1 UL = la largeur d’un emplacement de stockage. Sert à convertir les distances en "
+                               "mètres.", "1 LU = the width of one storage location. Used to convert distances "
+                                          "into metres."))
+        st.number_input(t("Vitesse de marche (km/h)", "Walking speed (km/h)"), 1.0, 8.0, value=float(u["kmh"]),
+                        step=0.1, key="u_kmh_w", on_change=_units_changed, args=("kmh",),
+                        help=t("Sert à estimer le temps de marche ; 3,6 km/h = 1 m par seconde, avec un chariot.",
+                               "Used to estimate walking time; 3.6 km/h = 1 m per second, pushing a cart."))
+        st.caption(t("Ces réglages changent seulement l’affichage : les tournées calculées restent les mêmes.",
+                     "These settings only change the display: the computed tours stay the same."))
+
+
+# widgets whose options are shown with translated labels; Streamlit keeps their value as the shown label
+OPTION_KEY = re.compile(r"(^|_)(preset|routing|method|a_wait|a_goal|ex|attr|sch|src|pick|d|sel|m|p|metric|mode|"
+                        r"view|ch|order|a|b|day|mode_w)$|^sens_v_")
+
+
+def keep(key: str, **default: Any) -> Dict[str, Any]:
+    """The default of a widget, only while it has no value yet (a value set in a callback then stays)."""
+    return {} if key in st.session_state else default
+
+
+def _lang_changed() -> None:
+    """Switch language and keep every choice: each option widget gets its value back under the new labels."""
+    for k in list(st.session_state.keys()):
+        if k != "lang_w" and isinstance(k, str) and OPTION_KEY.search(k):
+            try:
+                st.session_state[k] = st.session_state[k]
+            except Exception:                       # not a settable widget
+                pass
+    st.session_state["lang"] = st.session_state.get("lang_w") or "fr"
+
+
+def top_bar() -> None:
+    """Units and language, at the top right of every page."""
+    with st.container(key="topbar", horizontal=True, horizontal_alignment="right", vertical_alignment="center",
+                      gap="small"):
+        units_control()
+        st.segmented_control("Langue / Language", list(LANGS), default=st.session_state.get("lang", "fr"),
+                             format_func=LANGS.get, key="lang_w", on_change=_lang_changed,
+                             label_visibility="collapsed")
 
 
 def join_fr(names: List[str]) -> str:
     """'A', 'A et B', 'A, B et C'."""
     names = list(names)
-    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " et " + names[-1]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + t(" et ", " and ") + names[-1]
 
 
 def best_methods(df: pd.DataFrame, value: Optional[str] = None, label: str = "Méthode") -> List[str]:
@@ -337,11 +467,11 @@ def best_methods(df: pd.DataFrame, value: Optional[str] = None, label: str = "M�
 
 
 def pct(x: float, d: int = 1) -> str:
-    return fr(x, d) + " %"
+    return pct_txt(x, d)
 
 
-def secs(t: float) -> str:
-    return "< 0,1 s" if t < 0.1 else (fr(t, 1) + " s")
+def secs(x: float) -> str:
+    return f"< {fr(0.1, 1)} s" if x < 0.1 else (fr(x, 1) + " s")
 
 
 # ------------------------------------------------------------ UI pieces
@@ -356,6 +486,11 @@ CSS = """
 :root {--ink:#14213D; --muted:#5A6878; --line:#D3DAE1; --paper:#FFFFFF; --floor:#F3F5F7;
        --route:#1F5FBF; --tape:#F2B705; --tape-soft:#FFF4CC; --warn:#B3261E;}
 .block-container {padding-top: 1.4rem; padding-bottom: 3rem; max-width: 1240px;}
+.st-key-topbar {position: fixed; top: .62rem; right: 1.4rem; z-index: 1000001; width: auto !important;}
+.st-key-topbar [data-testid="stElementContainer"], .st-key-topbar > div {width: auto !important;}
+.st-key-topbar [data-testid="stPopover"] button {min-height: 2.1rem; padding: 0 .7rem;}
+.st-key-topbar [data-testid="stButtonGroup"] button {min-height: 2.1rem;}
+@media (max-width: 900px) {.st-key-topbar {position: static; margin-bottom: .6rem;}}
 h1, h2, h3, h4 {color: var(--ink); letter-spacing: -0.01em; font-variation-settings: "wdth" 82;}
 [data-testid="stMarkdownContainer"] p, [data-testid="stMarkdownContainer"] li {line-height: 1.6;}
 
@@ -419,15 +554,9 @@ def _md(text: str) -> str:
 
 
 def page_header(title: str, lede: str = "", with_units: bool = True) -> None:
-    """Title of a page, one sentence on what it is for, and the display-units setting."""
-    c1, c2 = st.columns([5, 1], vertical_alignment="top")
-    c1.markdown(f'<div class="ph"><span class="mark"></span><h1>{title}</h1>'
-                f'{f"<p>{_md(lede)}</p>" if lede else ""}</div>', unsafe_allow_html=True)
-    if with_units:
-        with c2:
-            st.write("")
-            units_control()
-    st.markdown('<div class="ph-rule"></div>', unsafe_allow_html=True)
+    """Title of a page and one sentence on what it is for (units and language are in the top bar)."""
+    st.markdown(f'<div class="ph"><span class="mark"></span><h1>{title}</h1>'
+                f'{f"<p>{_md(lede)}</p>" if lede else ""}</div><div class="ph-rule"></div>', unsafe_allow_html=True)
 
 
 def kpi_row(items: List[Tuple[str, str, str, bool]]) -> None:
@@ -472,7 +601,7 @@ def empty_state(title: str, text: str) -> None:
 
 
 def footer() -> None:
-    st.markdown('<div class="footer">Projet CL02 – Université de Technologie de Troyes (automne 2026)<br>'
+    st.markdown(f'<div class="footer">{t("Projet CL02 – Université de Technologie de Troyes (automne 2026)", "CL02 project – Université de Technologie de Troyes (autumn 2026)")}<br>'
                 'Daniel Oliveira Fernandes · Tasnim Leseur · Antonio Pereira Queiroz</div>',
                 unsafe_allow_html=True)
 
@@ -497,9 +626,11 @@ def restore_history(raw: bytes) -> Tuple[int, int]:
     try:
         data = json.loads(raw.decode("utf-8"))
     except Exception as exc:
-        raise ValueError("ce n’est pas un fichier d’historique lisible") from exc
+        raise ValueError(t("ce n’est pas un fichier d’historique lisible",
+                           "this is not a readable history file")) from exc
     if not isinstance(data, dict) or data.get("format") != HISTORY_FORMAT:
-        raise ValueError("ce fichier n’a pas été créé par « Sauvegarder mon historique »")
+        raise ValueError(t("ce fichier n’a pas été créé par « Sauvegarder mon historique »",
+                           "this file was not made with “Save my history”"))
     store = st.session_state.setdefault("res_store", {})
     hist = st.session_state.setdefault("history", [])
     known = {h["key"] for h in hist}
@@ -538,9 +669,10 @@ def log_run(scn: Dict[str, Any], spec: str, seed: int, origin: str) -> None:
 
 def badges(key: str) -> str:
     m = METHODS[key]
-    out = f'<span class="badge">{m["family"]}</span><span class="badge">Temps : {m["speed"]}</span>'
+    out = (f'<span class="badge">{m["family"]}</span>'
+           f'<span class="badge">{t("Temps :", "Time:")} {m["speed"]}</span>')
     if m.get("recommended"):
-        out += '<span class="badge rec">Recommandé pour commencer</span>'
+        out += f'<span class="badge rec">{t("Recommandé pour commencer", "Recommended to start")}</span>'
     return out
 
 
@@ -550,7 +682,7 @@ NUM = st.column_config.NumberColumn
 def num_cols(df: pd.DataFrame) -> Dict[str, Any]:
     """Column formats for result tables (decimal comma follows the reader's locale)."""
     return {c: NUM(c, format="localized") for c in df.columns
-            if any(u in c for u in ("(%)", "(UL)", "(m)", "Temps", "Écart"))}
+            if any(u in c for u in ("(%)", "(UL)", "(LU)", "(m)", "Temps", "Time", "Écart", "Gap"))}
 
 
 def runs_frame(runs: List[Tuple[str, Dict[str, Any]]]) -> pd.DataFrame:

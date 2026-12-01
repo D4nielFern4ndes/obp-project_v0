@@ -17,11 +17,13 @@ for p in (ROOT / "src", ROOT):                # package obp + package webapp, sa
 
 import streamlit as st  # noqa: E402
 
-st.set_page_config(page_title="Regroupement de commandes – CL02", page_icon="📦",
+st.set_page_config(page_title="Order batching – CL02", page_icon="📦",
                    layout="wide", initial_sidebar_state="collapsed")
 
-from webapp.common import inject_css  # noqa: E402
+from webapp.common import inject_css, top_bar  # noqa: E402
 from webapp.nav import build_pages  # noqa: E402
 
 inject_css()
-st.navigation(build_pages(), position="top").run()
+page = st.navigation(build_pages(), position="top")
+top_bar()                                     # units and language, on every page
+page.run()

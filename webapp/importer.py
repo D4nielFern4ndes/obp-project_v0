@@ -24,6 +24,8 @@ import pandas as pd
 
 from obp.geometry import Warehouse
 
+from .i18n import is_en, t
+
 ALIASES = {
     "order": ("commande", "commandes", "order", "orders", "order_id", "id_commande", "n_commande", "numero_commande"),
     "aisle": ("allee", "allees", "aisle", "rangee", "travee"),
@@ -50,7 +52,8 @@ def read_table(name: str, data: bytes) -> pd.DataFrame:
         try:
             return pd.read_excel(io.BytesIO(data), sheet_name=0)
         except Exception as exc:
-            raise ImportProblem(f"Le fichier Excel ne peut pas être lu ({exc}).") from exc
+            raise ImportProblem(t(f"Le fichier Excel ne peut pas être lu ({exc}).",
+                                  f"The Excel file cannot be read ({exc}).")) from exc
     text = None
     for enc in ("utf-8-sig", "cp1252", "latin-1"):
         try:
@@ -59,11 +62,13 @@ def read_table(name: str, data: bytes) -> pd.DataFrame:
         except UnicodeDecodeError:
             continue
     if text is None:
-        raise ImportProblem("Le fichier n’est pas un texte lisible : enregistrez-le en CSV (UTF-8) ou en Excel.")
+        raise ImportProblem(t("Le fichier n’est pas un texte lisible : enregistrez-le en CSV (UTF-8) ou en Excel.",
+                              "The file is not readable text: save it as CSV (UTF-8) or Excel."))
     try:
         return pd.read_csv(io.StringIO(text), sep=None, engine="python")
     except Exception as exc:
-        raise ImportProblem(f"Le fichier CSV ne peut pas être lu ({exc}).") from exc
+        raise ImportProblem(t(f"Le fichier CSV ne peut pas être lu ({exc}).",
+                              f"The CSV file cannot be read ({exc}).")) from exc
 
 
 def map_columns(df: pd.DataFrame) -> Dict[str, Optional[str]]:
@@ -73,10 +78,14 @@ def map_columns(df: pd.DataFrame) -> Dict[str, Optional[str]]:
         found[key] = next((normed[n] for n in names if n in normed), None)
     missing = [k for k in ("order", "aisle", "slot") if found[k] is None]
     if missing:
-        label = {"order": "commande", "aisle": "allée", "slot": "emplacement"}
-        raise ImportProblem("Colonnes introuvables : " + ", ".join(f"« {label[m]} »" for m in missing)
-                            + f". Colonnes du fichier : {', '.join(map(str, df.columns))}. "
-                              "Téléchargez le modèle pour voir le format attendu.")
+        label = ({"order": "order", "aisle": "aisle", "slot": "location"} if is_en()
+                 else {"order": "commande", "aisle": "allée", "slot": "emplacement"})
+        names = ", ".join(t(f"« {label[m]} »", f"“{label[m]}”") for m in missing)
+        cols = ", ".join(map(str, df.columns))
+        raise ImportProblem(t(f"Colonnes introuvables : {names}. Colonnes du fichier : {cols}. "
+                              "Téléchargez le modèle pour voir le format attendu.",
+                              f"Columns not found: {names}. Columns in the file: {cols}. "
+                              "Download the template to see the expected format."))
     return found
 
 
@@ -110,10 +119,13 @@ def parse_orders(df: pd.DataFrame) -> Tuple[List[str], List[List[Tuple[int, int,
         lines.setdefault(order, []).append((aisle, side, slot))
     if bad:
         shown = ", ".join(map(str, bad[:8])) + (" …" if len(bad) > 8 else "")
-        raise ImportProblem(f"{len(bad)} ligne(s) illisible(s) (lignes {shown}) : vérifiez que l’allée et "
-                            "l’emplacement sont des nombres entiers ≥ 1 et que le côté vaut G ou D.")
+        raise ImportProblem(t(f"{len(bad)} ligne(s) illisible(s) (lignes {shown}) : vérifiez que l’allée et "
+                              "l’emplacement sont des nombres entiers ≥ 1 et que le côté vaut G ou D.",
+                              f"{len(bad)} unreadable row(s) (rows {shown}): check that the aisle and the "
+                              "location are whole numbers ≥ 1 and that the side is L or R."))
     if not lines:
-        raise ImportProblem("Le fichier ne contient aucune ligne de commande.")
+        raise ImportProblem(t("Le fichier ne contient aucune ligne de commande.",
+                              "The file contains no order line."))
     ids = list(lines)
     orders = [lines[o] for o in ids]
     sizes = [len(set(o)) for o in orders]
@@ -136,5 +148,8 @@ def template_csv() -> bytes:
     rows = [("C-001", 2, "G", 14), ("C-001", 2, "D", 30), ("C-001", 5, "G", 8),
             ("C-002", 1, "D", 3), ("C-002", 4, "G", 41), ("C-002", 4, "G", 42), ("C-002", 9, "D", 17),
             ("C-003", 3, "D", 22), ("C-003", 7, "G", 5)]
-    df = pd.DataFrame(rows, columns=["commande", "allée", "côté", "emplacement"])
+    if is_en():
+        rows = [(o, a, {"G": "L", "D": "R"}[s], k) for o, a, s, k in rows]
+    cols = ["order", "aisle", "side", "location"] if is_en() else ["commande", "allée", "côté", "emplacement"]
+    df = pd.DataFrame(rows, columns=cols)
     return df.to_csv(index=False, sep=";").encode("utf-8-sig")

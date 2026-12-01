@@ -14,7 +14,17 @@ import pandas as pd
 from obp.instance import Instance
 from obp.routes import route_segments
 
-SIDES = {0: "gauche", 1: "droite"}
+from .i18n import is_en, t
+
+SIDES = {0: ("gauche", "left"), 1: ("droite", "right")}
+
+
+def side_name(side: int) -> str:
+    return SIDES[side][1 if is_en() else 0]
+
+
+def side_letter(side: int) -> str:
+    return t("G", "L") if side == 0 else t("D", "R")
 
 
 def pick_sequence(inst: Instance, batch: Sequence[int], routing: str) -> List[Dict[str, Any]]:
@@ -57,9 +67,9 @@ def picking_frame(inst: Instance, batch: Sequence[int], routing: str, to_disp, u
     """One row per stop, ready to show or export; ``name(j)`` labels order j."""
     rows = []
     for s in pick_sequence(inst, batch, routing):
-        rows.append({"Arrêt": s["step"], "Allée": s["aisle"] + 1, "Côté": SIDES[s["side"]],
+        rows.append({"Arrêt": s["step"], "Allée": s["aisle"] + 1, "Côté": side_name(s["side"]),
                      "Emplacement": s["slot"] + 1,
-                     "Adresse": f"A{s['aisle'] + 1:02d}-{'G' if s['side'] == 0 else 'D'}-{s['slot'] + 1:02d}",
+                     "Adresse": f"A{s['aisle'] + 1:02d}-{side_letter(s['side'])}-{s['slot'] + 1:02d}",
                      "Articles": len(s["orders"]),
                      "Commande(s)": ", ".join(name(j) for j in sorted(s["orders"])),
                      f"Distance parcourue ({unit})": round(to_disp(s["walked"]), 1)})
@@ -70,21 +80,22 @@ def printable_html(title: str, subtitle: str, tours: List[Dict[str, Any]]) -> st
     """A self-contained page with one picking sheet per tour (print it, or save it as PDF)."""
     esc = html.escape
     parts = []
-    for t in tours:
-        df: pd.DataFrame = t["frame"]
+    for tour in tours:
+        df: pd.DataFrame = tour["frame"]
         head = "".join(f"<th>{esc(c)}</th>" for c in df.columns)
         body = "".join("<tr>" + "".join(f"<td>{esc(str(v))}</td>" for v in r) + "<td class='box'></td></tr>"
                        for r in df.itertuples(index=False))
         parts.append(f"""
 <section>
-  <h2>Tournée {t['n']} sur {t['of']}</h2>
-  <p class="meta">Commandes : {esc(t['orders'])}<br>{t['items']} articles · {len(df)} arrêts ·
-     {esc(t['length'])} · environ {esc(t['walk'])} de marche</p>
-  <table><thead><tr>{head}<th>Fait</th></tr></thead><tbody>{body}</tbody></table>
-  <p class="end">Retour au dépôt.</p>
+  <h2>{t(f"Tournée {tour['n']} sur {tour['of']}", f"Tour {tour['n']} of {tour['of']}")}</h2>
+  <p class="meta">{t("Commandes :", "Orders:")} {esc(tour['orders'])}<br>{tour['items']} {t("articles", "items")} ·
+     {len(df)} {t("arrêts", "stops")} · {esc(tour['length'])} · {t("environ", "about")} {esc(tour['walk'])}
+     {t("de marche", "of walking")}</p>
+  <table><thead><tr>{head}<th>{t("Fait", "Done")}</th></tr></thead><tbody>{body}</tbody></table>
+  <p class="end">{t("Retour au dépôt.", "Back to the depot.")}</p>
 </section>""")
     return f"""<!DOCTYPE html>
-<html lang="fr"><head><meta charset="utf-8"><title>{esc(title)}</title>
+<html lang="{'en' if is_en() else 'fr'}"><head><meta charset="utf-8"><title>{esc(title)}</title>
 <style>
  body {{font-family: Arial, Helvetica, sans-serif; color: #14213D; margin: 24px;}}
  h1 {{font-size: 20px; margin: 0 0 4px 0;}} .sub {{color: #5A6878; margin: 0 0 18px 0;}}
@@ -97,7 +108,7 @@ def printable_html(title: str, subtitle: str, tours: List[Dict[str, Any]]) -> st
  .end {{font-size: 13px; color: #5A6878;}}
  @media print {{body {{margin: 0;}} .noprint {{display: none;}} @page {{size: A4; margin: 10mm;}}}}
 </style></head><body>
-<p class="noprint"><button onclick="window.print()">Imprimer ou enregistrer en PDF</button></p>
+<p class="noprint"><button onclick="window.print()">{t("Imprimer ou enregistrer en PDF", "Print or save as PDF")}</button></p>
 <h1>{esc(title)}</h1><p class="sub">{esc(subtitle)}</p>
 {''.join(parts)}
 </body></html>"""
