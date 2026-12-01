@@ -224,8 +224,17 @@ def _run_cached(demand: str, n: int, C: int, k: int, js: Optional[str], routing:
                 alone=alone, saving=100.0 * (alone - row["total"]) / alone)
 
 
+def res_key(scn: Dict[str, Any], spec: str, seed: int) -> str:
+    return f"{scenario_key(scn)}|{scn['routing']}|{spec}|{int(seed)}"
+
+
 def run(scn: Dict[str, Any], spec: str, seed: int = 0) -> Dict[str, Any]:
-    """Run one method on one scenario (cached: the same run is instantaneous the second time)."""
+    """Run one method on one scenario (cached: the same run is instantaneous the second time).
+
+    Results restored from a saved history file are used as they are, without recomputing."""
+    stored = st.session_state.get("res_store", {}).get(res_key(scn, spec, seed))
+    if stored is not None:
+        return stored
     return _run_cached(scn.get("demand", "UDD"), int(scn.get("n", 0)), int(scn.get("C", 0)),
                        int(scn.get("k", 0)), scn.get("json"), scn["routing"], spec, int(seed), *wh_of(scn))
 
@@ -351,7 +360,8 @@ h1, h2, h3, h4 {color: var(--ink); letter-spacing: -0.01em; font-variation-setti
 [data-testid="stMarkdownContainer"] p, [data-testid="stMarkdownContainer"] li {line-height: 1.6;}
 
 /* page header: title, one-sentence purpose, floor-marking rule */
-.ph {margin: 0.2rem 0 1.4rem 0; padding-bottom: 1rem; border-bottom: 1px solid var(--line);}
+.ph {margin: 0.2rem 0 0 0;}
+.ph-rule {border-bottom: 1px solid var(--line); margin: .2rem 0 1.4rem 0;}
 .ph h1 {margin: 0; padding: 0; font-size: 2.6rem; line-height: 1.05;}
 .ph p {margin: .5rem 0 0 0; color: var(--muted); font-size: 1.05rem; max-width: 72ch;}
 .ph .mark {display:block; width: 56px; height: 6px; background: var(--tape); margin-bottom: .8rem;}
@@ -417,6 +427,7 @@ def page_header(title: str, lede: str = "", with_units: bool = True) -> None:
         with c2:
             st.write("")
             units_control()
+    st.markdown('<div class="ph-rule"></div>', unsafe_allow_html=True)
 
 
 def kpi_row(items: List[Tuple[str, str, str, bool]]) -> None:
@@ -464,6 +475,56 @@ def footer() -> None:
     st.markdown('<div class="footer">Projet CL02 – Université de Technologie de Troyes (automne 2026)<br>'
                 'Daniel Oliveira Fernandes · Tasnim Leseur · Antonio Pereira Queiroz</div>',
                 unsafe_allow_html=True)
+
+
+HISTORY_FORMAT = "obp-regroupement-historique"
+
+
+def history_file() -> bytes:
+    """Everything needed to restore the visitor's session: calculations with their results, saved scenarios
+    and display settings."""
+    hist = st.session_state.get("history", [])
+    data = {"format": HISTORY_FORMAT, "version": 1, "units": dict(units()),
+            "history": [dict(n=h["n"], origin=h["origin"], scn=h["scn"], spec=h["spec"], seed=h["seed"],
+                             res=run(h["scn"], h["spec"], h["seed"])) for h in hist],
+            "saved": [dict(name=x["name"], scn=x["scn"], spec=x["spec"], seed=x.get("seed", 0))
+                      for x in st.session_state.get("saved", [])]}
+    return json.dumps(data, default=float, ensure_ascii=False).encode("utf-8")
+
+
+def restore_history(raw: bytes) -> Tuple[int, int]:
+    """Merge a saved history file into the session; returns (calculations added, scenarios added)."""
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except Exception as exc:
+        raise ValueError("ce n’est pas un fichier d’historique lisible") from exc
+    if not isinstance(data, dict) or data.get("format") != HISTORY_FORMAT:
+        raise ValueError("ce fichier n’a pas été créé par « Sauvegarder mon historique »")
+    store = st.session_state.setdefault("res_store", {})
+    hist = st.session_state.setdefault("history", [])
+    known = {h["key"] for h in hist}
+    added = 0
+    for h in data.get("history", []):
+        scn, spec, seed = h["scn"], h["spec"], int(h.get("seed", 0))
+        store[res_key(scn, spec, seed)] = h["res"]
+        key = (scenario_key(scn), spec, seed)
+        if key in known:
+            continue
+        st.session_state["history_n"] = st.session_state.get("history_n", 0) + 1
+        hist.append(dict(key=key, n=st.session_state["history_n"], scn=scn, spec=spec, seed=seed,
+                         origin=h.get("origin", "Historique importé")))
+        known.add(key)
+        added += 1
+    saved = st.session_state.setdefault("saved", [])
+    names = {x["name"] for x in saved}
+    s_added = 0
+    for x in data.get("saved", []):
+        if x["name"] not in names:
+            saved.append(dict(name=x["name"], scn=x["scn"], spec=x["spec"], seed=int(x.get("seed", 0))))
+            s_added += 1
+    if isinstance(data.get("units"), dict):
+        units().update({k: v for k, v in data["units"].items() if k in UNIT_DEFAULT})
+    return added, s_added
 
 
 def log_run(scn: Dict[str, Any], spec: str, seed: int, origin: str) -> None:

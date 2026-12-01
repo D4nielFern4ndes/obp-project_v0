@@ -72,7 +72,10 @@ def render() -> None:
         h1.caption(scenario_title(last["scn"]))
         with h2:
             _save(last)
-        if changed:
+        if last.get("from_history"):
+            st.caption(":material/history: Calcul repris de « Mes résultats ». Pour le refaire avec d’autres "
+                       "réglages, modifiez-les à gauche puis lancez la simulation.")
+        elif changed:
             st.caption(":material/info: Les réglages ont changé depuis ce calcul : cliquez sur « Lancer la "
                        "simulation » pour mettre le résultat à jour.")
         result_view("simres", last["scn"], last["spec"], res)

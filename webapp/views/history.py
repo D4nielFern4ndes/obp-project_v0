@@ -7,8 +7,9 @@ import pandas as pd
 import streamlit as st
 
 from ..charts import method_bars, scatter_tradeoff
-from ..common import (best_methods, dcol, empty_state, fmt_d, fmt_ul, fr, to_disp, footer, join_fr, kpi_row, method_key, method_label, note,
-                      num_cols, page_header, pct, run, scenario_key, scenario_title)
+from ..common import (best_methods, dcol, empty_state, fmt_d, fmt_ul, footer, fr, history_file, join_fr, kpi_row,
+                      method_key, method_label, note, num_cols, page_header, pct, restore_history, run, scenario_key,
+                      scenario_title, to_disp)
 from ..nav import go, link
 
 
@@ -28,8 +29,28 @@ def _rows(hist: List[Dict[str, Any]]) -> pd.DataFrame:
 
 
 def _open_in_simulator(h: Dict[str, Any]) -> None:
-    st.session_state["sim_last"] = dict(scn=h["scn"], spec=h["spec"], seed=h["seed"])
+    st.session_state["sim_last"] = dict(scn=h["scn"], spec=h["spec"], seed=h["seed"], from_history=True)
     go("simulate")
+
+
+def _restore_box(expanded: bool) -> None:
+    """Upload of a file made with « Sauvegarder mon historique »."""
+    with st.expander("Reprendre un historique sauvegardé", icon=":material/upload_file:", expanded=expanded):
+        up = st.file_uploader("Fichier d’historique (.json)", type=["json"], key="hist_up",
+                              help="Le fichier créé par le bouton « Sauvegarder mon historique ». Les résultats "
+                                   "reviennent tels quels, sans refaire les calculs.")
+        if up is not None and st.session_state.get("hist_loaded") != up.file_id:
+            try:
+                added, saved = restore_history(up.getvalue())
+            except ValueError as exc:
+                st.error(f"Impossible de reprendre ce fichier : {exc}.")
+                return
+            st.session_state["hist_loaded"] = up.file_id
+            for k in ("u_mode_w", "u_mpu_w", "u_kmh_w"):        # show the restored display settings
+                st.session_state.pop(k, None)
+            st.toast(f"Historique repris : {added} calcul{'s' if added > 1 else ''} et {saved} scénario"
+                     f"{'s' if saved > 1 else ''} enregistré{'s' if saved > 1 else ''}.", icon=":material/check_circle:")
+            st.rerun()
 
 
 def render() -> None:
@@ -47,6 +68,8 @@ def render() -> None:
             link("simulate", "Simuler un scénario", ":material/play_circle:")
         with c2:
             link("compare", "Comparer des méthodes", ":material/compare_arrows:")
+        st.write("")
+        _restore_box(expanded=True)
         footer()
         return
 
@@ -78,7 +101,13 @@ def render() -> None:
               "meilleure méthode de chaque journée, vs une tournée par commande", False),
              ("Temps de calcul total", fr(df["Temps (s)"].sum(), 1) + " s", "tous calculs confondus", False)])
     st.write("")
-    st.caption("L’historique est conservé tant que cet onglet reste ouvert. Téléchargez-le pour le garder.")
+    s1, s2 = st.columns([2.2, 1], vertical_alignment="center")
+    s1.caption("L’historique est conservé tant que cet onglet reste ouvert. Sauvegardez-le dans un fichier pour le "
+               "reprendre plus tard, sur cet ordinateur ou un autre.")
+    s2.download_button("Sauvegarder mon historique", history_file(), "historique_regroupement.json",
+                       "application/json", icon=":material/save:", width="stretch", type="primary",
+                       help="Un fichier avec tous vos calculs et leurs résultats, vos scénarios enregistrés et vos "
+                            "réglages d’unités.")
 
     st.markdown("### La meilleure méthode pour chaque journée")
     tab = best.reset_index(drop=True)[["Journée", "Méthode", DT, "Tournées", "Temps (s)",
@@ -146,4 +175,6 @@ def render() -> None:
         if st.button("Effacer", type="primary", key="hist_clear"):
             st.session_state["history"] = []
             st.rerun()
+    st.write("")
+    _restore_box(expanded=False)
     footer()
