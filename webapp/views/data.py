@@ -9,7 +9,7 @@ import streamlit as st
 from obp.geometry import Evaluator
 
 from ..charts import aisle_bars, histogram, warehouse_chart
-from ..common import fr, footer, get_instance, instance_json, kpi_row, page_header
+from ..common import dcol, fmt_ul, fmt_walk, fr, footer, get_instance, instance_json, kpi_row, page_header, to_disp
 from ..widgets import scenario_form
 
 
@@ -22,7 +22,7 @@ def orders_table(scn_key: str, _inst) -> pd.DataFrame:
         aisles = sorted({inst.wh.locate(loc)[0] + 1 for loc in o})
         rows.append({"Commande": j + 1, "Articles": inst.sizes[j], "Allées visitées": len(aisles),
                      "Allées": ", ".join(map(str, aisles)),
-                     "Tournée seule (UL)": round(ev.length(frozenset([j])), 1),
+                     "_alone": ev.length(frozenset([j])),
                      "Part du chariot": inst.sizes[j] / inst.C,
                      "Emplacements": ", ".join(str(loc + 1) for loc in sorted(o))})
     return pd.DataFrame(rows)
@@ -39,7 +39,10 @@ def _one_instance() -> None:
             st.caption("Choisissez une situation de départ pour voir son contenu.")
         return
     inst = get_instance(scn)
-    df = orders_table(inst.name + str(hash(tuple(inst.orders))), inst)
+    df = orders_table(inst.name + str(hash(tuple(inst.orders))), inst).copy()
+    alone_ul = df.pop("_alone")                  # cached in UL, shown in the chosen unit
+    TS = dcol("Tournée seule")
+    df.insert(4, TS, [round(to_disp(x), 1) for x in alone_ul])
     locs = [loc for o in inst.orders for loc in o]
     with right:
         kpi_row([("Commandes", str(inst.n), f"demande {'uniforme' if inst.demand == 'UDD' else 'par classes'}", False),
@@ -62,7 +65,7 @@ def _one_instance() -> None:
     st.dataframe(df, hide_index=True, width="stretch", height=380,
                  column_config={"Part du chariot": st.column_config.ProgressColumn(
                      format="percent", min_value=0, max_value=1),
-                     "Tournée seule (UL)": st.column_config.NumberColumn(format="localized"),
+                     TS: st.column_config.NumberColumn(format="localized"),
                      "Emplacements": st.column_config.TextColumn(width="large")})
     c1, c2, _ = st.columns([1, 1, 2])
     c1.download_button("Télécharger le tableau (CSV)", df.to_csv(index=False).encode(), f"{inst.name}_commandes.csv",
@@ -76,7 +79,8 @@ def _one_instance() -> None:
         j = st.selectbox("Commande", range(inst.n), format_func=lambda i: f"Commande {i + 1}", key="data_order")
         r = df.iloc[j]
         st.markdown(f"**{r['Articles']} articles** dans {r['Allées visitées']} allées ({r['Allées']}).  \n"
-                    f"Préparée seule, elle demande **{fr(r['Tournée seule (UL)'], 0)} UL** de marche.")
+                    f"Préparée seule, elle demande **{fmt_ul(alone_ul.iloc[j])}** de marche, environ "
+                    f"{fmt_walk(alone_ul.iloc[j])}.")
     with c1:
         st.altair_chart(warehouse_chart(inst, [j], "s_shape", height=420), width="content")
 

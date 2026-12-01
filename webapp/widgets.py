@@ -12,7 +12,7 @@ from obp.methods import DEFAULTS
 from .charts import convergence_chart, warehouse_chart
 from .common import (DEMANDS, EXACT_MAX_C, EXACT_MAX_N, MAX_C, MAX_N, METHODS, MIN_C, MIN_N, PICK, PRESETS,
                      preset_label,
-                     ROUTINGS, badges, build_spec, fr,
+                     ROUTINGS, badges, build_spec, dcol, fmt_ul, fmt_walk, fr, to_disp, units, walk_minutes,
                      get_instance, instance_json, kpi_row, method_key, method_label, note, pct, secs)
 
 CUSTOM, UPLOAD = "Personnalisé", "Importer un fichier"
@@ -165,7 +165,8 @@ def interpretation(spec: str, res: Dict[str, Any], n_orders: int) -> str:
     row = res["row"]
     name = method_label(spec)
     txt = (f"**{name}** regroupe les {n_orders} commandes en **{row['n_batches']} tournées** : "
-           f"**{fr(row['total'], 0)} UL** de marche au total, contre {fr(res['alone'], 0)} UL si chaque commande "
+           f"**{fmt_ul(row['total'])}** de marche au total (environ {fmt_walk(row['total'])}), contre "
+           f"{fmt_ul(res['alone'])} si chaque commande "
            f"était préparée seule, soit **{pct(res['saving'])} de marche en moins**.")
     ex = res["extra"]
     if "solver_calls" in ex:
@@ -187,9 +188,9 @@ def result_view(prefix: str, scn: Dict[str, Any], spec: str, res: Dict[str, Any]
     row = res["row"]
     fill = 100 * sum(inst.sizes) / (inst.C * max(row["n_batches"], 1))
     kpi_row([
-        ("Distance totale", fr(row["total"], 0) + " UL", "à parcourir pour toutes les commandes", False),
+        ("Distance totale", fmt_ul(row["total"]), f"environ {fmt_walk(row['total'])} de marche", False),
         ("Gain du regroupement", pct(res["saving"]),
-         f"vs une tournée par commande ({fr(res['alone'], 0)} UL)", True),
+         f"vs une tournée par commande ({fmt_ul(res['alone'])})", True),
         ("Tournées", str(row["n_batches"]), f"chariot rempli à {fr(fill, 0)} % en moyenne", False),
         ("Temps de calcul", secs(row["time"]),
          f"{int(row['iterations'])} itérations" if row["iterations"] else "calcul direct", False),
@@ -215,7 +216,7 @@ def result_view(prefix: str, scn: Dict[str, Any], spec: str, res: Dict[str, Any]
                 st.markdown(f"**Tournée {bi}**  \n{len(batch)} commandes : "
                             f"{', '.join(str(j + 1) for j in batch)}")
                 st.progress(min(items / inst.C, 1.0), text=f"Chariot rempli : {items} / {inst.C} articles")
-                st.markdown(f"Longueur : **{fr(length, 1)} UL**")
+                st.markdown(f"Longueur : **{fmt_ul(length)}**, environ {fmt_walk(length)} de marche")
                 st.caption("Survolez un point pour voir la commande et l’emplacement. Trait plein : aller ; "
                            "pointillés : retour vers le dépôt ; points gris : articles des autres tournées.")
             with c1:
@@ -224,12 +225,14 @@ def result_view(prefix: str, scn: Dict[str, Any], spec: str, res: Dict[str, Any]
         bdf = pd.DataFrame([{"Tournée": i, "Commandes": ", ".join(str(j + 1) for j in b),
                              "Articles": sum(inst.sizes[j] for j in b),
                              "Remplissage": sum(inst.sizes[j] for j in b) / inst.C,
-                             "Longueur (UL)": round(ev.length(frozenset(b)), 1)}
+                             dcol("Longueur"): round(to_disp(ev.length(frozenset(b))), 1),
+                             "Marche (min)": round(walk_minutes(ev.length(frozenset(b))), 1)}
                             for i, b in enumerate(res["batches"], 1)])
         st.dataframe(bdf, hide_index=True, width="stretch",
                      column_config={"Remplissage": st.column_config.ProgressColumn(
                          "Remplissage du chariot", format="percent", min_value=0, max_value=1),
-                         "Longueur (UL)": st.column_config.NumberColumn(format="localized")})
+                         dcol("Longueur"): st.column_config.NumberColumn(format="localized"),
+                         "Marche (min)": st.column_config.NumberColumn(format="localized")})
         c1, c2, _ = st.columns([1, 1, 2])
         c1.download_button("Télécharger les tournées (CSV)", bdf.to_csv(index=False).encode(), "tournees.csv",
                            "text/csv", key=f"{prefix}_dlb", icon=":material/download:", width="stretch")
@@ -245,15 +248,11 @@ def result_view(prefix: str, scn: Dict[str, Any], spec: str, res: Dict[str, Any]
             st.caption("Meilleure distance trouvée au fil du calcul. Une courbe qui descend vite puis s’aplatit "
                        "signifie que l’essentiel du gain est obtenu rapidement.")
     with t4:
-        c1, c2 = st.columns(2)
-        lu = c1.number_input("Longueur d’une unité (m)", 0.1, 5.0, 1.0, 0.1, key=f"{prefix}_lu",
-                             help="1 unité = la largeur d’un emplacement de stockage, souvent proche d’un mètre.")
-        v = c2.number_input("Vitesse de marche (km/h)", 1.0, 8.0, 3.6, 0.1, key=f"{prefix}_v")
-        saved_m = (res["alone"] - row["total"]) * lu
-        minutes = saved_m / (v * 1000 / 60)
-        total_min = row["total"] * lu / (v * 1000 / 60)
-        kpi_row([("Distance parcourue", fr(row["total"] * lu / 1000, 2) + " km", f"pour {inst.n} commandes", False),
-                 ("Temps de marche", fr(total_min, 0) + " min", "hors temps de prélèvement", False),
-                 ("Marche évitée grâce au regroupement", fr(abs(minutes), 0) + " min",
-                  fr(abs(saved_m), 0) + " m de marche", True)])
-        st.caption("Hypothèses à ajuster. Sur une journée de plusieurs vagues de commandes, l’effet s’additionne.")
+        u = units()
+        avoided = res["alone"] - row["total"]
+        kpi_row([("Distance parcourue", fmt_ul(row["total"]), f"pour {inst.n} commandes", False),
+                 ("Temps de marche", fmt_walk(row["total"]), "hors temps de prélèvement", False),
+                 ("Marche évitée grâce au regroupement", fmt_walk(avoided), fmt_ul(avoided) + " de moins", True)])
+        st.caption(f"Calcul avec un emplacement de {fr(u['mpu'], 1)} m et une vitesse de {fr(u['kmh'], 1)} km/h : "
+                   "modifiez ces hypothèses avec le bouton « Unités » en haut de la page. Sur une journée de "
+                   "plusieurs vagues de commandes, l’effet s’additionne.")

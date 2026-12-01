@@ -205,14 +205,81 @@ def fr(x: float, d: int = 1) -> str:
     return s.replace(",", " ").replace(".", ",")
 
 
+# ------------------------------------------------------------------ units
+# Every distance is computed in UL (1 UL = the width of one storage location) and converted
+# only for display, with the visitor's settings (popover « Unités » in each page header).
+UNIT_DEFAULT = {"mode": "m", "mpu": 1.0, "kmh": 3.6}
+
+
+def units() -> Dict[str, Any]:
+    return st.session_state.setdefault("units", dict(UNIT_DEFAULT))
+
+
+def dunit() -> str:
+    return "m" if units()["mode"] == "m" else "UL"
+
+
+def dcol(base: str) -> str:
+    """Column name with the display unit, e.g. 'Distance totale (m)'."""
+    return f"{base} ({dunit()})"
+
+
+def to_disp(x_ul: float) -> float:
+    return x_ul * units()["mpu"] if units()["mode"] == "m" else x_ul
+
+
+def fmt_d(v: float) -> str:
+    """Format a distance already in the display unit: '5,20 km', '459 m' or '5 198 UL'."""
+    if dunit() == "UL":
+        return f"{fr(v, 0)} UL"
+    return f"{fr(v / 1000, 2)} km" if abs(v) >= 1000 else f"{fr(v, 0)} m"
+
+
+def fmt_ul(x_ul: float) -> str:
+    return fmt_d(to_disp(x_ul))
+
+
+def walk_minutes(x_ul: float) -> float:
+    u = units()
+    return x_ul * u["mpu"] / (u["kmh"] * 1000 / 60)
+
+
+def fmt_walk(x_ul: float) -> str:
+    """Walking time of a distance in UL: '37 min' or '1 h 27 min'."""
+    m = int(round(walk_minutes(x_ul)))
+    return f"{m} min" if m < 60 else f"{m // 60} h {m % 60:02d} min"
+
+
+def _units_changed(field: str) -> None:
+    units()[field] = st.session_state[f"u_{field}_w"]
+
+
+def units_control() -> None:
+    """Popover to choose how distances are shown (used in every page header)."""
+    u = units()       # the current values are passed to each widget (a value preset in session state is
+    #                   not shown by number inputs inside a popover)
+    with st.popover("Unités", icon=":material/straighten:", width="stretch"):
+        st.radio("Afficher les distances en", ["m", "UL"], index=["m", "UL"].index(u["mode"]), key="u_mode_w",
+                 on_change=_units_changed, args=("mode",), horizontal=True,
+                 format_func=lambda m: {"m": "mètres et kilomètres", "UL": "unités de longueur (UL)"}[m])
+        st.number_input("Largeur d’un emplacement (m)", 0.3, 5.0, value=float(u["mpu"]), step=0.1, key="u_mpu_w",
+                        on_change=_units_changed, args=("mpu",),
+                        help="1 UL = la largeur d’un emplacement de stockage. Sert à convertir les distances en mètres.")
+        st.number_input("Vitesse de marche (km/h)", 1.0, 8.0, value=float(u["kmh"]), step=0.1, key="u_kmh_w",
+                        on_change=_units_changed, args=("kmh",),
+                        help="Sert à estimer le temps de marche ; 3,6 km/h = 1 m par seconde, avec un chariot.")
+        st.caption("Ces réglages changent seulement l’affichage : les tournées calculées restent les mêmes.")
+
+
 def join_fr(names: List[str]) -> str:
     """'A', 'A et B', 'A, B et C'."""
     names = list(names)
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " et " + names[-1]
 
 
-def best_methods(df: pd.DataFrame, value: str = "Distance totale (UL)", label: str = "Méthode") -> List[str]:
+def best_methods(df: pd.DataFrame, value: Optional[str] = None, label: str = "Méthode") -> List[str]:
     """Every method that reaches the shortest distance (ties included), fastest first when a time is known."""
+    value = value or next(c for c in df.columns if c.startswith("Distance totale"))
     top = df[df[value] <= df[value].min() + 1e-6]
     if "Temps (s)" in top.columns:
         top = top.sort_values("Temps (s)", kind="stable")
@@ -300,10 +367,15 @@ def _md(text: str) -> str:
     return re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
 
 
-def page_header(title: str, lede: str = "") -> None:
-    """Title of a page and one sentence on what it is for."""
-    st.markdown(f'<div class="ph"><span class="mark"></span><h1>{title}</h1>'
+def page_header(title: str, lede: str = "", with_units: bool = True) -> None:
+    """Title of a page, one sentence on what it is for, and the display-units setting."""
+    c1, c2 = st.columns([5, 1], vertical_alignment="top")
+    c1.markdown(f'<div class="ph"><span class="mark"></span><h1>{title}</h1>'
                 f'{f"<p>{_md(lede)}</p>" if lede else ""}</div>', unsafe_allow_html=True)
+    if with_units:
+        with c2:
+            st.write("")
+            units_control()
 
 
 def kpi_row(items: List[Tuple[str, str, str, bool]]) -> None:
@@ -376,7 +448,7 @@ NUM = st.column_config.NumberColumn
 def num_cols(df: pd.DataFrame) -> Dict[str, Any]:
     """Column formats for result tables (decimal comma follows the reader's locale)."""
     return {c: NUM(c, format="localized") for c in df.columns
-            if any(u in c for u in ("(%)", "(UL)", "Temps", "Écart"))}
+            if any(u in c for u in ("(%)", "(UL)", "(m)", "Temps", "Écart"))}
 
 
 def runs_frame(runs: List[Tuple[str, Dict[str, Any]]]) -> pd.DataFrame:
@@ -385,14 +457,15 @@ def runs_frame(runs: List[Tuple[str, Dict[str, Any]]]) -> pd.DataFrame:
     for label, r in runs:
         row = r["row"]
         rows.append({"Méthode": label,
-                     "Distance totale (UL)": round(row["total"], 1),
+                     dcol("Distance totale"): round(to_disp(row["total"]), 1),
                      "Tournées": row["n_batches"],
                      "Temps (s)": round(row["time"], 2),
                      "Gain du regroupement (%)": round(r["saving"], 2),
                      "Itérations": str(int(row["iterations"])) if row["iterations"] else "–",
                      "Solution vérifiée": "✅" if row.get("verified") else "—"})
-    df = pd.DataFrame(rows).sort_values(["Distance totale (UL)", "Temps (s)"], kind="stable").reset_index(drop=True)
-    best = df["Distance totale (UL)"].min()
-    df.insert(0, "Rang", df["Distance totale (UL)"].rank(method="min").astype(int))
-    df.insert(3, "Écart au meilleur (%)", (100 * (df["Distance totale (UL)"] - best) / best).round(2))
+    DT = dcol("Distance totale")
+    df = pd.DataFrame(rows).sort_values([DT, "Temps (s)"], kind="stable").reset_index(drop=True)
+    best = df[DT].min()
+    df.insert(0, "Rang", df[DT].rank(method="min").astype(int))
+    df.insert(3, "Écart au meilleur (%)", (100 * (df[DT] - best) / best).round(2))
     return df

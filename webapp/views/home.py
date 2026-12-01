@@ -6,7 +6,7 @@ import streamlit as st
 from obp.geometry import Evaluator
 
 from ..charts import hero_svg
-from ..common import PRESETS, footer, fr, get_instance, log_run, method_label, note, pct, run
+from ..common import PRESETS, fmt_ul, footer, get_instance, log_run, method_label, note, pct, run
 from ..nav import go, link
 
 DEMO = dict(PRESETS["Petite journée"], routing="s_shape")
@@ -65,8 +65,8 @@ def render() -> None:
                         "<p>Dans un entrepôt, un préparateur pousse un chariot dans les allées pour prélever les "
                         "articles commandés. Préparer <b>plusieurs commandes dans la même tournée</b> évite de "
                         "parcourir plusieurs fois les mêmes allées. Encore faut-il bien choisir lesquelles.</p>"
-                        f'<div class="fact">La tournée dessinée regroupe {nb} commandes : {fr(joint, 0)} unités de '
-                        f"longueur de marche, contre {fr(alone, 0)} si chaque commande était préparée seule.</div>",
+                        f'<div class="fact">La tournée dessinée regroupe {nb} commandes : {fmt_ul(joint)} de '
+                        f"marche, contre {fmt_ul(alone)} si chaque commande était préparée seule.</div>",
                         unsafe_allow_html=True)
             b1, b2 = st.columns([1.15, 1], vertical_alignment="center")
             if b1.button("Essayer en un clic", type="primary", icon=":material/play_arrow:", width="stretch",
@@ -115,7 +115,7 @@ comme la taille du chariot.
             h = hist[-1]
             r = run(h["scn"], h["spec"], h["seed"])
             note(f"**Votre dernier calcul.** {method_label(h['spec'])} sur {h['scn']['n']} commandes : "
-                 f"{fr(r['row']['total'], 0)} UL en {r['row']['n_batches']} tournées, soit "
+                 f"{fmt_ul(r['row']['total'])} en {r['row']['n_batches']} tournées, soit "
                  f"{pct(r['saving'])} de marche en moins qu’en préparant chaque commande seule.", "key")
             st.write("")
             link("history", f"Voir mes résultats ({len(hist)} calcul{'s' if len(hist) > 1 else ''})",

@@ -7,8 +7,8 @@ import pandas as pd
 import streamlit as st
 
 from ..charts import convergence_chart, lines_by_method, method_bars, scatter_tradeoff
-from ..common import (DEMANDS, EXACT_MAX_C, EXACT_MAX_N, METHODS, ROUTINGS, SPEC_DEFAULT, best_methods, empty_state,
-                      footer, fr, join_fr, kpi_row, loader, log_run, method_key, method_label, note, num_cols,
+from ..common import (DEMANDS, EXACT_MAX_C, EXACT_MAX_N, METHODS, ROUTINGS, SPEC_DEFAULT, best_methods, dcol, dunit,
+                      empty_state, fmt_d, footer, fr, join_fr, to_disp, kpi_row, loader, log_run, method_key, method_label, note, num_cols,
                       page_header, pct, run, runs_frame, scenario_title, secs)
 from ..nav import link
 from ..widgets import method_form, scenario_form
@@ -74,13 +74,14 @@ def _methods_tab() -> None:
         results = [(method_label(s), run(last["scn"], s, 0)) for s in last["specs"]]
         kmap = {method_label(s): method_key(s) for s in last["specs"]}
         df = runs_frame(results)                       # ranked: shortest distance first
+        DT = dcol("Distance totale")
         keys = [kmap[m] for m in df["Méthode"]]
         best = df.iloc[0]
         worst = df.iloc[-1]
         tied = best_methods(df)                         # all methods with the shortest distance
         top = df[df["Méthode"].isin(tied)]
         tours = sorted(set(top["Tournées"]))
-        near = df[df["Distance totale (UL)"] <= best["Distance totale (UL)"] * 1.002].sort_values("Temps (s)").iloc[0]
+        near = df[df[DT] <= best[DT] * 1.002].sort_values("Temps (s)").iloc[0]
         if near["Méthode"] in tied:
             near_txt = "la meilleure, et la plus rapide" if len(tied) == 1 else "la plus rapide des meilleures"
         else:
@@ -89,7 +90,7 @@ def _methods_tab() -> None:
         st.caption(scenario_title(last["scn"]))
         kpi_row([
             ("Meilleure méthode" if len(tied) == 1 else f"Meilleures méthodes, ex æquo ({len(tied)})",
-             join_fr(tied), f"{fr(best['Distance totale (UL)'], 0)} UL"
+             join_fr(tied), f"{fmt_d(best[DT])}"
              + (f" en {tours[0]} tournées" if len(tours) == 1 else ""), True),
             ("Meilleur compromis", near["Méthode"], near_txt, False),
             ("Écart avec la moins bonne", pct(worst["Écart au meilleur (%)"]),
@@ -102,7 +103,7 @@ def _methods_tab() -> None:
             st.caption("Marche en plus par rapport à la meilleure méthode de cette comparaison : 0 % pour la "
                        "meilleure, plus la barre est longue, plus la méthode fait marcher.")
         with t2:
-            st.altair_chart(scatter_tradeoff(df, keys, "Temps (s)", "Distance totale (UL)"), width="stretch")
+            st.altair_chart(scatter_tradeoff(df, keys, "Temps (s)", DT), width="stretch")
             st.caption("En bas à gauche : les méthodes qui font peu marcher et calculent vite.")
         with t3:
             ch = convergence_chart([dict(label=lbl, key=kmap[lbl], res=r) for lbl, r in results])
@@ -150,16 +151,16 @@ def _saved_tab() -> None:
             rows.append({"Scénario": s["name"], "Commandes": s["scn"]["n"], "Chariot": s["scn"]["C"],
                          "Demande": s["scn"]["demand"], "Parcours": ROUTINGS[s["scn"]["routing"]].split(" (")[0],
                          "Méthode": method_label(s["spec"]),
-                         "Distance totale (UL)": round(r["row"]["total"], 1),
-                         "Distance par commande (UL)": round(r["row"]["total"] / s["scn"]["n"], 1),
+                         dcol("Distance totale"): round(to_disp(r["row"]["total"]), 1),
+                         dcol("Distance par commande"): round(to_disp(r["row"]["total"]) / s["scn"]["n"], 1),
                          "Gain du regroupement (%)": round(r["saving"], 2), "Tournées": r["row"]["n_batches"],
                          "Temps (s)": round(r["row"]["time"], 2)})
         df = pd.DataFrame(rows)
         st.markdown(f"### Vos {len(df)} scénarios")
         t1, t2 = st.tabs(["Distance par commande", "Gain du regroupement"])
         with t1:
-            st.altair_chart(method_bars(df, "Distance par commande (UL)", keys, label="Scénario", fmt=".1f",
-                                        unit=" UL"), width="stretch")
+            st.altair_chart(method_bars(df, dcol("Distance par commande"), keys, label="Scénario", fmt=".1f",
+                                        unit=f" {dunit()}"), width="stretch")
             st.caption("Permet de comparer des scénarios de tailles différentes : moins, c’est mieux.")
         with t2:
             st.altair_chart(method_bars(df, "Gain du regroupement (%)", keys, label="Scénario"), width="stretch")
@@ -182,8 +183,13 @@ PARAMS = {
     "Type de demande": ("demand", list(DEMANDS), lambda v: "Uniforme" if v == "UDD" else "Par classes"),
     "Parcours du préparateur": ("routing", list(ROUTINGS), lambda v: ROUTINGS[v].split(" (")[0]),
 }
-METRICS = {"Distance par commande (UL)": "Distance par commande", "Gain du regroupement (%)": "Gain du regroupement",
-           "Tournées": "Nombre de tournées", "Temps (s)": "Temps de calcul"}
+METRICS = {"dist": "Distance par commande", "gain": "Gain du regroupement", "tours": "Nombre de tournées",
+           "time": "Temps de calcul"}
+
+
+def _metric_col(key: str) -> str:
+    return {"dist": dcol("Distance par commande"), "gain": "Gain du regroupement (%)", "tours": "Tournées",
+            "time": "Temps (s)"}[key]
 
 
 def _sensitivity_tab() -> None:
@@ -227,16 +233,17 @@ def _sensitivity_tab() -> None:
             for m in last["meths"]:
                 r = run(scn, _spec(m), 0)
                 rows.append({last["pname"]: fmt(v), "Méthode": METHODS[m]["short"],
-                             "Distance totale (UL)": round(r["row"]["total"], 1),
-                             "Distance par commande (UL)": round(r["row"]["total"] / scn["n"], 1),
+                             dcol("Distance totale"): round(to_disp(r["row"]["total"]), 1),
+                             dcol("Distance par commande"): round(to_disp(r["row"]["total"]) / scn["n"], 1),
                              "Gain du regroupement (%)": round(r["saving"], 2), "Tournées": r["row"]["n_batches"],
                              "Temps (s)": round(r["row"]["time"], 2)})
         df = pd.DataFrame(rows)
         order = [fmt(v) for v in last["vals"]]
         st.markdown(f"### Effet du paramètre « {last['pname'].lower()} »")
-        metric = st.segmented_control("Indicateur", list(METRICS), default="Distance par commande (UL)",
+        metric = st.segmented_control("Indicateur", list(METRICS), default="dist",
                                       key="sens_metric", format_func=lambda m: METRICS[m])
-        metric = metric or "Distance par commande (UL)"
+        metric = _metric_col(metric or "dist")
+        DPC = dcol("Distance par commande")
         st.altair_chart(lines_by_method(df, last["pname"], metric, order, last["meths"],
                                         [METHODS[m]["short"] for m in last["meths"]]), width="stretch")
         ref = df[df["Méthode"] == METHODS[last["meths"][-1]]["short"]]
@@ -244,7 +251,7 @@ def _sensitivity_tab() -> None:
             a, b = ref.iloc[0], ref.iloc[-1]
             note(f"**Lecture ({METHODS[last['meths'][-1]]['short']}).** De « {a[last['pname']]} » à "
                  f"« {b[last['pname']]} », la distance par commande passe de "
-                 f"**{fr(a['Distance par commande (UL)'], 1)}** à **{fr(b['Distance par commande (UL)'], 1)} UL**, "
+                 f"**{fr(a[DPC], 1)}** à **{fr(b[DPC], 1)} {dunit()}**, "
                  f"le nombre de tournées de **{a['Tournées']}** à **{b['Tournées']}**, et le gain du regroupement de "
                  f"**{pct(a['Gain du regroupement (%)'])}** à **{pct(b['Gain du regroupement (%)'])}**.")
             st.write("")

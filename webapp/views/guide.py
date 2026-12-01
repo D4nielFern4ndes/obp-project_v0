@@ -8,7 +8,7 @@ import streamlit as st
 from obp.geometry import Evaluator
 
 from ..charts import warehouse_chart
-from ..common import METHODS, badges, footer, fr, get_instance, kpi_row, note, page_header, pct
+from ..common import METHODS, badges, fmt_ul, footer, get_instance, kpi_row, note, page_header, pct
 from ..nav import link
 
 
@@ -69,11 +69,11 @@ problem*) consiste à choisir ces groupes pour que la **distance totale** soit l
     la, lb, lab = (ev.length(frozenset([a])), ev.length(frozenset([b])), ev.length(frozenset([a, b])))
     fits = inst.sizes[a] + inst.sizes[b] <= inst.C
     kpi_row([
-        ("Tournée A seule", fr(la, 0) + " UL", f"{inst.sizes[a]} articles", False),
-        ("Tournée B seule", fr(lb, 0) + " UL", f"{inst.sizes[b]} articles", False),
-        ("A et B ensemble", fr(lab, 0) + " UL", f"{inst.sizes[a] + inst.sizes[b]} articles"
+        ("Tournée A seule", fmt_ul(la), f"{inst.sizes[a]} articles", False),
+        ("Tournée B seule", fmt_ul(lb), f"{inst.sizes[b]} articles", False),
+        ("A et B ensemble", fmt_ul(lab), f"{inst.sizes[a] + inst.sizes[b]} articles"
          + ("" if fits else " – dépasse le chariot !"), True),
-        ("Économie", pct(100 * (la + lb - lab) / (la + lb)), fr(la + lb - lab, 0) + " UL en moins", False),
+        ("Économie", pct(100 * (la + lb - lab) / (la + lb)), fmt_ul(la + lb - lab) + " en moins", False),
     ])
     st.write("")
     view = st.segmented_control("Tournée dessinée", ["A seule", "B seule", "A et B ensemble"],
@@ -102,7 +102,9 @@ def _warehouse() -> None:
 - Chaque commande contient **5 à 25 articles** ; le chariot a une **capacité** de 30, 45, 60 ou 75 articles.
 - **Demande uniforme** : tous les produits sont aussi demandés. **Demande par classes** : 10 % des produits
   représentent 52 % de la demande et sont rangés dans la première allée.
-- Distances en **unités de longueur (UL)** : 1 UL = la largeur d’un emplacement.
+- Distances calculées en **unités de longueur (UL)** : 1 UL = la largeur d’un emplacement. L’application les
+  affiche en mètres (1 emplacement = 1 m par défaut) ; le bouton **« Unités »** en haut de chaque page permet de
+  changer cette largeur, la vitesse de marche, ou de revenir aux UL.
 """)
     st.markdown("#### Deux règles de parcours")
     scn = dict(demand="UDD", n=30, C=45, k=3, routing="s_shape")
@@ -118,7 +120,7 @@ def _warehouse() -> None:
              "portion sans article. Souvent plus court quand il y a peu d’articles par allée.")):
         with col:
             length = Evaluator(inst, routing).length(frozenset(batch))
-            st.markdown(f"**{title}** : {fr(length, 0)} UL")
+            st.markdown(f"**{title}** : {fmt_ul(length)}")
             st.caption(text.replace("**", ""))
             st.altair_chart(warehouse_chart(inst, batch, routing, height=380), width="content")
 
@@ -181,7 +183,7 @@ def _reading() -> None:
     st.markdown("""
 | Indicateur | Ce qu’il mesure | Comment le lire |
 |---|---|---|
-| **Distance totale (UL)** | La somme des longueurs de toutes les tournées | Plus c’est petit, mieux c’est : c’est le critère qui désigne la meilleure méthode |
+| **Distance totale** | La somme des longueurs de toutes les tournées | Plus c’est petit, mieux c’est : c’est le critère qui désigne la meilleure méthode |
 | **Gain du regroupement** | La marche évitée par rapport à une tournée par commande | 60 % = le préparateur marche 60 % de moins que s’il préparait chaque commande seule |
 | **Écart au meilleur** | Dans une comparaison, la marche en plus par rapport à la meilleure méthode | 0 % = la meilleure ; 2 % = 2 % de marche en plus |
 | **Nombre de tournées** | Combien de fois le préparateur part du dépôt | Dépend surtout de la capacité du chariot |
@@ -236,7 +238,7 @@ def _glossary() -> None:
         "Matheuristique": "Combinaison d’une métaheuristique et d’un modèle d’optimisation mathématique.",
         "Optimum local": "Solution qu’aucune petite modification n’améliore, sans être forcément la meilleure.",
         "Solveur": "Logiciel qui résout un modèle mathématique (ici HiGHS).",
-        "UL (unité de longueur)": "Unité de distance utilisée partout : la largeur d’un emplacement de stockage.",
+        "UL (unité de longueur)": "Unité de distance des calculs : la largeur d’un emplacement de stockage. Convertie en mètres à l’affichage.",
         "C&W(ii)": "Heuristique d’économies de Clarke et Wright : regroupe d’abord les commandes qui partagent le plus de chemin.",
         "Gain du regroupement": "Marche évitée en regroupant les commandes, par rapport à une tournée par commande.",
         "Graine aléatoire": "Nombre qui fixe le hasard d’une méthode : même graine, même résultat.",

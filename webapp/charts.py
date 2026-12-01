@@ -13,7 +13,7 @@ import pandas as pd
 from obp.instance import Instance
 from obp.routes import route_segments
 
-from .common import INK, METHOD_COLORS, MUTED, RACK, ROUTE
+from .common import INK, METHOD_COLORS, MUTED, RACK, ROUTE, dunit, to_disp
 
 # colours of the orders inside one tour (reference categorical palette, fixed order)
 ORDER_COLORS = ["#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#4a3aa7", "#e34948", "#008300", "#2a78d6"]
@@ -157,7 +157,7 @@ def convergence_chart(runs: List[Dict[str, Any]], ref_total: Optional[float] = N
         if len(tr) < 2:
             continue
         pts = [(max(t, 1e-3), v) for t, v in tr] + [(max(r["res"]["row"]["time"], 1e-3), tr[-1][1])]
-        rows += [dict(Temps=t, Distance=v, Méthode=r["label"]) for t, v in pts]
+        rows += [dict(Temps=t, Distance=to_disp(v), Méthode=r["label"]) for t, v in pts]
     if not rows:
         return None
     df = pd.DataFrame(rows)
@@ -166,12 +166,12 @@ def convergence_chart(runs: List[Dict[str, Any]], ref_total: Optional[float] = N
     line = alt.Chart(df).mark_line(interpolate="step-after", strokeWidth=2.2).encode(
         x=alt.X("Temps:Q", scale=alt.Scale(type="log"), title="Temps de calcul (s, échelle log)",
                 axis=alt.Axis(labelExpr=COMMA)),
-        y=alt.Y("Distance:Q", scale=alt.Scale(zero=False), title="Meilleure distance trouvée (UL)",
+        y=alt.Y("Distance:Q", scale=alt.Scale(zero=False), title=f"Meilleure distance trouvée ({dunit()})",
                 axis=alt.Axis(format="~d")),
         color=alt.Color("Méthode:N", scale=alt.Scale(domain=names, range=colors),
                         legend=alt.Legend(title=None) if len(names) > 1 else None),
         tooltip=[alt.Tooltip("Méthode:N"), alt.Tooltip("Temps:Q", format=".2f", title="Temps (s)"),
-                 alt.Tooltip("Distance:Q", format=".1f", title="Distance (UL)")])
+                 alt.Tooltip("Distance:Q", format=".1f", title=f"Distance ({dunit()})")])
     layers = [line]
     if ref_total is not None:
         ref = pd.DataFrame({"y": [ref_total], "x": [df["Temps"].max()], "t": ["Référence"]})

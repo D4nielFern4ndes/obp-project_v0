@@ -7,19 +7,20 @@ import pandas as pd
 import streamlit as st
 
 from ..charts import method_bars, scatter_tradeoff
-from ..common import (best_methods, empty_state, fr, footer, join_fr, kpi_row, method_key, method_label, note,
+from ..common import (best_methods, dcol, empty_state, fmt_d, fmt_ul, fr, to_disp, footer, join_fr, kpi_row, method_key, method_label, note,
                       num_cols, page_header, pct, run, scenario_key, scenario_title)
 from ..nav import go, link
 
 
 def _rows(hist: List[Dict[str, Any]]) -> pd.DataFrame:
+    DT = dcol("Distance totale")
     rows = []
     for h in hist:
         r = run(h["scn"], h["spec"], h["seed"])
         rows.append({"N°": h["n"], "Origine": h["origin"], "Journée": scenario_title(h["scn"]),
                      "_day": scenario_key(h["scn"]), "_key": method_key(h["spec"]),
                      "Méthode": method_label(h["spec"]),
-                     "Distance totale (UL)": round(r["row"]["total"], 1),
+                     DT: round(to_disp(r["row"]["total"]), 1),
                      "Tournées": r["row"]["n_batches"], "Temps (s)": round(r["row"]["time"], 2),
                      "Gain du regroupement (%)": round(r["saving"], 2),
                      "_avoided": r["alone"] - r["row"]["total"]})
@@ -50,8 +51,9 @@ def render() -> None:
         return
 
     df = _rows(hist)
+    DT = dcol("Distance totale")
     days = list(dict.fromkeys(df["_day"]))
-    best = df.loc[df.groupby("_day")["Distance totale (UL)"].idxmin()].set_index("_day").loc[days]
+    best = df.loc[df.groupby("_day")[DT].idxmin()].set_index("_day").loc[days]
     winners = {d: best_methods(df[df["_day"] == d]) for d in days}     # ties included
     best["Méthode"] = [join_fr(winners[d]) for d in days]
     counts = df.groupby("_day")["Méthode"].nunique()
@@ -72,14 +74,14 @@ def render() -> None:
                      True)
     kpi_row([("Calculs lancés", str(len(df)), f"sur {len(days)} journée{'s' if len(days) > 1 else ''}", False),
              champ_kpi,
-             ("Marche évitée grâce au regroupement", fr(best["_avoided"].sum(), 0) + " UL",
+             ("Marche évitée grâce au regroupement", fmt_ul(best["_avoided"].sum()),
               "meilleure méthode de chaque journée, vs une tournée par commande", False),
              ("Temps de calcul total", fr(df["Temps (s)"].sum(), 1) + " s", "tous calculs confondus", False)])
     st.write("")
     st.caption("L’historique est conservé tant que cet onglet reste ouvert. Téléchargez-le pour le garder.")
 
     st.markdown("### La meilleure méthode pour chaque journée")
-    tab = best.reset_index(drop=True)[["Journée", "Méthode", "Distance totale (UL)", "Tournées", "Temps (s)",
+    tab = best.reset_index(drop=True)[["Journée", "Méthode", DT, "Tournées", "Temps (s)",
                                        "Gain du regroupement (%)"]]
     tab.insert(1, "Méthodes testées", [int((df["_day"] == d).sum()) for d in days])
     tab = tab.rename(columns={"Méthode": "Meilleure(s) méthode(s)"})
@@ -89,23 +91,23 @@ def render() -> None:
     labels = {d: f"{df.loc[df['_day'] == d, 'Journée'].iloc[0]}" for d in days}
     day = st.selectbox("Journée", days[::-1], format_func=lambda d: labels[d], key="hist_day",
                        label_visibility="collapsed")
-    sub = df[df["_day"] == day].sort_values("Distance totale (UL)")
+    sub = df[df["_day"] == day].sort_values(DT)
     if len(sub) == 1:
         r = sub.iloc[0]
-        note(f"Une seule méthode testée sur cette journée : **{r['Méthode']}**, {fr(r['Distance totale (UL)'], 0)} UL "
+        note(f"Une seule méthode testée sur cette journée : **{r['Méthode']}**, {fmt_d(r[DT])} "
              f"en {r['Tournées']} tournées ({pct(r['Gain du regroupement (%)'])} de marche en moins qu’avec une tournée "
              "par commande). Comparez-la à d’autres "
              "méthodes dans « Comparer des scénarios ».")
     else:
         first = sub.iloc[0]
         tied = winners[day]
-        quick = sub[sub["Distance totale (UL)"] <= first["Distance totale (UL)"] * 1.002].sort_values("Temps (s)").iloc[0]
+        quick = sub[sub[DT] <= first[DT] * 1.002].sort_values("Temps (s)").iloc[0]
         if len(tied) == 1:
             txt = (f"Sur cette journée, **{first['Méthode']}** donne la distance totale la plus courte "
-                   f"({fr(first['Distance totale (UL)'], 0)} UL en {first['Tournées']} tournées).")
+                   f"({fmt_d(first[DT])} en {first['Tournées']} tournées).")
         else:
             txt = (f"Sur cette journée, {join_fr([f'**{m}**' for m in tied])} donnent ex æquo la distance totale la "
-                   f"plus courte ({fr(first['Distance totale (UL)'], 0)} UL) ; la plus rapide est **{tied[0]}**.")
+                   f"plus courte ({fmt_d(first[DT])}) ; la plus rapide est **{tied[0]}**.")
             first = sub[sub["Méthode"] == tied[0]].iloc[0]
         if quick["Méthode"] not in tied:
             txt += (f" **{quick['Méthode']}** fait presque aussi bien (à moins de 0,2 %) en "
@@ -113,16 +115,16 @@ def render() -> None:
         note(txt, "key")
         st.write("")
         uniq = sub.drop_duplicates("Méthode").copy()
-        b0 = uniq["Distance totale (UL)"].min()
-        uniq["Écart au meilleur (%)"] = (100 * (uniq["Distance totale (UL)"] - b0) / b0).round(2)
+        b0 = uniq[DT].min()
+        uniq["Écart au meilleur (%)"] = (100 * (uniq[DT] - b0) / b0).round(2)
         c1, c2 = st.columns(2, gap="large")
         with c1:
-            st.altair_chart(method_bars(uniq[["Méthode", "Écart au meilleur (%)", "Distance totale (UL)"]],
+            st.altair_chart(method_bars(uniq[["Méthode", "Écart au meilleur (%)", DT]],
                                         "Écart au meilleur (%)", list(uniq["_key"]), zero_label="meilleure",
                                         title="Marche en plus par rapport à la meilleure"), width="stretch")
         with c2:
-            st.altair_chart(scatter_tradeoff(uniq[["Méthode", "Distance totale (UL)", "Temps (s)"]],
-                                             list(uniq["_key"]), "Temps (s)", "Distance totale (UL)",
+            st.altair_chart(scatter_tradeoff(uniq[["Méthode", DT, "Temps (s)"]],
+                                             list(uniq["_key"]), "Temps (s)", DT,
                                              title="Qualité ou rapidité ?"), width="stretch")
 
     st.markdown("### Tous mes calculs")

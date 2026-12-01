@@ -7,7 +7,8 @@ from ..common import REPO_URL, footer, page_header
 
 
 def render() -> None:
-    page_header("À propos", "Ce que fait l’application, qui l’a réalisée, et comment l’utiliser sur votre ordinateur.")
+    page_header("À propos", "Ce que fait l’application, qui l’a réalisée, et comment l’utiliser sur votre ordinateur.",
+                with_units=False)
     c1, c2 = st.columns([3, 2], gap="large")
     with c1:
         st.markdown(f"""
