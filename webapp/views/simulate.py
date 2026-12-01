@@ -25,7 +25,7 @@ def render() -> None:
     page_header("Simuler un scénario",
                 "Décrivez une journée d’entrepôt, choisissez une méthode de regroupement, puis lancez le "
                 "calcul : les tournées s’affichent sur le plan.")
-    left, right = st.columns([1, 2.3], gap="large")
+    left, right = st.columns([1, 1.7], gap="large")
     with left:
         with st.container(border=True):
             st.markdown("#### 1. La journée")
@@ -67,7 +67,7 @@ def render() -> None:
             return
         res = run(last["scn"], last["spec"], last["seed"])
         changed = scn is not None and spec is not None and (scn != last["scn"] or spec != last["spec"])
-        h1, h2 = st.columns([3, 1.3], vertical_alignment="bottom")
+        h1, h2 = st.columns([2, 1.25], vertical_alignment="bottom")
         h1.markdown(f"### {method_label(last['spec'])}")
         h1.caption(scenario_title(last["scn"]))
         with h2:

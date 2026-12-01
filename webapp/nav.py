@@ -13,14 +13,14 @@ def build_pages() -> List["st.Page"]:
     PAGES.clear()
     PAGES.update({
         "home": st.Page(home.render, title="Accueil", icon=":material/home:", url_path="accueil", default=True),
-        "guide": st.Page(guide.render, title="Guide méthodologique", icon=":material/menu_book:", url_path="guide"),
-        "simulate": st.Page(simulate.render, title="Simuler un scénario", icon=":material/play_circle:",
+        "guide": st.Page(guide.render, title="Guide", icon=":material/menu_book:", url_path="guide"),
+        "simulate": st.Page(simulate.render, title="Simuler", icon=":material/play_circle:",
                             url_path="simuler"),
-        "compare": st.Page(compare.render, title="Comparer des scénarios", icon=":material/compare_arrows:",
+        "compare": st.Page(compare.render, title="Comparer", icon=":material/compare_arrows:",
                            url_path="comparer"),
         "history": st.Page(history.render, title="Mes résultats", icon=":material/history:",
                            url_path="mes-resultats"),
-        "data": st.Page(data.render, title="Données des instances", icon=":material/table_view:",
+        "data": st.Page(data.render, title="Données", icon=":material/table_view:",
                         url_path="donnees"),
         "about": st.Page(about.render, title="À propos", icon=":material/info:", url_path="a-propos"),
     })

@@ -121,16 +121,24 @@ def build_spec(name: str, values: Dict[str, Any], time_limit: float = 0) -> str:
 # ------------------------------------------------------------- scenarios
 PRESETS: Dict[str, Dict[str, Any]] = {
     "Petite journée": dict(demand="UDD", n=30, C=45, k=3,
-                           text="30 commandes, chariot de 45 articles, demande uniforme. Idéal pour découvrir l’outil : résultats en quelques secondes."),
+                           text="Demande uniforme. Idéal pour découvrir l’outil : résultats en quelques secondes."),
     "Journée type": dict(demand="UDD", n=60, C=45, k=0,
-                         text="60 commandes, chariot de 45 articles : une journée ordinaire."),
+                         text="Demande uniforme : une journée ordinaire."),
     "Grand chariot": dict(demand="UDD", n=60, C=75, k=0,
-                          text="60 commandes, chariot de 75 articles : moins de tournées, chacune plus longue."),
+                          text="Un chariot plus grand : moins de tournées, chacune plus longue."),
     "Produits populaires": dict(demand="CBD", n=60, C=45, k=0,
-                                text="60 commandes ; 10 % des produits font la moitié de la demande et sont rangés près du dépôt."),
+                                text="Demande par classes : 10 % des produits font la moitié de la demande et sont rangés près du dépôt."),
     "Pic d’activité": dict(demand="UDD", n=100, C=45, k=0,
-                           text="100 commandes : un gros volume, les méthodes avancées prennent plus de temps."),
+                           text="Un gros volume : les méthodes avancées prennent plus de temps."),
 }
+
+
+def preset_label(name: str) -> str:
+    """'Petite journée — 30 commandes, chariot de 45' for the scenario lists."""
+    p = PRESETS.get(name)
+    return f"{name} — {p['n']} commandes, chariot de {p['C']}" if p else name
+
+
 ROUTINGS = {"s_shape": "En S (S-shape)", "largest_gap": "Plus grand écart (largest gap)"}
 DEMANDS = {"UDD": "Uniforme (tous les produits aussi demandés)",
            "CBD": "Par classes (quelques produits très demandés)"}
@@ -248,7 +256,9 @@ h1, h2, h3, h4 {color: var(--ink); letter-spacing: -0.01em; font-variation-setti
 .stat .lab {color: var(--muted); font-size: .86rem;}
 .stat .val {font-family: Archivo, sans-serif; font-variation-settings: "wdth" 85; font-weight: 700;
             font-size: 1.75rem; color: var(--ink); line-height: 1.2; margin-top: .15rem;}
-.stat .sub {color: var(--muted); font-size: .84rem; margin-top: .1rem;}
+.stat .sub {color: var(--muted); font-size: .82rem; margin-top: .1rem; line-height: 1.45;}
+.stat .val, .stat .lab {overflow-wrap: normal; word-break: normal; hyphens: manual;}
+.stat .val.txt {font-size: 1.3rem; line-height: 1.25; margin-top: .3rem;}
 .stat.key {box-shadow: inset 0 -5px 0 var(--tape); background: #FFFCF0;}
 @media (max-width: 700px) {.stats {grid-template-columns: 1fr 1fr;}
   .stat:nth-child(odd) {border-left: none;} .stat:nth-child(n+3) {border-top: 1px solid var(--line);}}
@@ -298,8 +308,10 @@ def page_header(title: str, lede: str = "") -> None:
 
 def kpi_row(items: List[Tuple[str, str, str, bool]]) -> None:
     """Row of figures (label, value, comment, is_key) on one surface."""
+    def cls(val: str) -> str:            # method names get a smaller size than figures
+        return "val txt" if not re.search(r"\d", val) or len(val) > 12 else "val"
     cells = "".join(f'<div class="stat{" key" if acc else ""}"><div class="lab">{lab}</div>'
-                    f'<div class="val">{val}</div><div class="sub">{sub}</div></div>'
+                    f'<div class="{cls(val)}">{val}</div><div class="sub">{sub}</div></div>'
                     for lab, val, sub, acc in items)
     st.markdown(f'<div class="stats" style="--n:{len(items)}">{cells}</div>', unsafe_allow_html=True)
 

@@ -11,6 +11,7 @@ from obp.methods import DEFAULTS
 
 from .charts import convergence_chart, warehouse_chart
 from .common import (DEMANDS, EXACT_MAX_C, EXACT_MAX_N, MAX_C, MAX_N, METHODS, MIN_C, MIN_N, PICK, PRESETS,
+                     preset_label,
                      ROUTINGS, badges, build_spec, fr,
                      get_instance, instance_json, kpi_row, method_key, method_label, note, pct, secs)
 
@@ -22,7 +23,7 @@ def scenario_form(prefix: str, default: str = "Petite journée", routing: bool =
     """Form that defines a scenario (orders, cart capacity, demand, routing)."""
     options = list(PRESETS) + [CUSTOM, UPLOAD]
     choice = st.selectbox("Situation de départ", options, index=options.index(default),
-                          key=f"{prefix}_preset",
+                          key=f"{prefix}_preset", format_func=preset_label,
                           help="Des situations prêtes à l’emploi. « Personnalisé » permet de tout régler ; "
                                "« Importer » charge un fichier d’instance (.json).")
     scn: Dict[str, Any]
@@ -188,7 +189,7 @@ def result_view(prefix: str, scn: Dict[str, Any], spec: str, res: Dict[str, Any]
     kpi_row([
         ("Distance totale", fr(row["total"], 0) + " UL", "à parcourir pour toutes les commandes", False),
         ("Gain du regroupement", pct(res["saving"]),
-         f"de marche en moins qu’avec une tournée par commande ({fr(res['alone'], 0)} UL)", True),
+         f"vs une tournée par commande ({fr(res['alone'], 0)} UL)", True),
         ("Tournées", str(row["n_batches"]), f"chariot rempli à {fr(fill, 0)} % en moyenne", False),
         ("Temps de calcul", secs(row["time"]),
          f"{int(row['iterations'])} itérations" if row["iterations"] else "calcul direct", False),

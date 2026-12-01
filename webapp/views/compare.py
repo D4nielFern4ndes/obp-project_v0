@@ -41,7 +41,7 @@ def _run_many(jobs: List[tuple], origin: str) -> None:
 
 # --------------------------------------------------- methods on one scenario
 def _methods_tab() -> None:
-    left, right = st.columns([1, 2.3], gap="large")
+    left, right = st.columns([1, 1.7], gap="large")
     with left:
         with st.container(border=True):
             st.markdown("#### La journée")
@@ -118,7 +118,7 @@ def _methods_tab() -> None:
 # ------------------------------------------------------- saved scenarios
 def _saved_tab() -> None:
     saved: List[Dict[str, Any]] = st.session_state.setdefault("saved", [])
-    left, right = st.columns([1, 2.3], gap="large")
+    left, right = st.columns([1, 1.7], gap="large")
     with left:
         with st.container(border=True):
             st.markdown("#### Ajouter un scénario")
@@ -187,7 +187,7 @@ METRICS = {"Distance par commande (UL)": "Distance par commande", "Gain du regro
 
 
 def _sensitivity_tab() -> None:
-    left, right = st.columns([1, 2.3], gap="large")
+    left, right = st.columns([1, 1.7], gap="large")
     with left:
         with st.container(border=True):
             st.markdown("#### Journée de base")

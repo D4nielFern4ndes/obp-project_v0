@@ -29,7 +29,7 @@ def orders_table(scn_key: str, _inst) -> pd.DataFrame:
 
 
 def _one_instance() -> None:
-    left, right = st.columns([1, 2.3], gap="large")
+    left, right = st.columns([1, 1.7], gap="large")
     with left:
         with st.container(border=True):
             st.markdown("#### Instance")
