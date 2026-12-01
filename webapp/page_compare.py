@@ -6,12 +6,12 @@ from typing import Any, Dict, List
 import pandas as pd
 import streamlit as st
 
-from ..charts import convergence_chart, lines_by_method, method_bars, scatter_tradeoff
-from ..common import (DEMANDS, EXACT_MAX_C, EXACT_MAX_N, METHODS, ROUTINGS, SPEC_DEFAULT, best_methods, dcol, demand_label, dunit,
+from .charts import convergence_chart, lines_by_method, method_bars, scatter_tradeoff
+from .common import (DEMANDS, EXACT_MAX_C, EXACT_MAX_N, METHODS, ROUTINGS, SPEC_DEFAULT, best_methods, dcol, demand_label, dunit,
                       empty_state, fmt_d, footer, fr, join_fr, keep, to_disp, kpi_row, loader, log_run, method_key, method_label, note, num_cols,
                       page_header, pct, run, runs_frame, scenario_title, secs, t, tcols, is_en)
-from ..nav import link
-from ..widgets import method_form, scenario_form
+from .nav import link
+from .widgets import method_form, scenario_form
 
 QUICK = ["fcfs", "cw", "ls", "ts", "abhc", "math_ts"]
 

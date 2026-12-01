@@ -11,7 +11,8 @@ PAGES: Dict[str, "st.Page"] = {}
 
 
 def build_pages() -> List["st.Page"]:
-    from .views import about, compare, data, guide, history, home, simulate
+    from . import (page_about as about, page_compare as compare, page_data as data, page_guide as guide,
+                   page_history as history, page_home as home, page_simulate as simulate)
     PAGES.clear()
     PAGES.update({
         "home": st.Page(home.render, title=t("Accueil", "Home"), icon=":material/home:", url_path="accueil", default=True),

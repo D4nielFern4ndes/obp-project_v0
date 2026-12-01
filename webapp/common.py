@@ -1,7 +1,7 @@
 """Shared pieces of the web application: catalogue of methods and scenarios,
 cached runs, formatting and small UI components.
 
-The algorithms themselves live in ``src/obp``; nothing here re-implements them.
+The algorithms themselves live in ``obp/``; nothing here re-implements them.
 """
 from __future__ import annotations
 

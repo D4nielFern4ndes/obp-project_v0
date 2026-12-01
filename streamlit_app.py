@@ -3,7 +3,7 @@
 Lancer en local :   python -m streamlit run streamlit_app.py
 Déploiement :       Streamlit Community Cloud, fichier principal = streamlit_app.py
 
-Les pages sont dans ``webapp/views`` ; les algorithmes dans ``src/obp``.
+Les pages sont dans ``webapp/page_*.py`` ; les algorithmes dans ``obp/``.
 """
 from __future__ import annotations
 
@@ -11,21 +11,22 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-for p in (ROOT / "src", ROOT):                # package obp + package webapp, sans installation
-    if str(p) not in sys.path:
-        sys.path.insert(0, str(p))
+if str(ROOT) not in sys.path:                 # packages obp et webapp, sans installation
+    sys.path.insert(0, str(ROOT))
 
 
 def _drop_stale_modules() -> None:
     """After a new commit, Streamlit Cloud re-runs this script but keeps the old ``webapp`` and ``obp``
     modules in memory, so a name added in the new code cannot be imported.  When a source file has
     changed since the modules were loaded, forget them so that they are imported again."""
-    files = sorted([*(ROOT / "webapp").rglob("*.py"), *(ROOT / "src" / "obp").rglob("*.py")])
+    files = sorted([*(ROOT / "webapp").rglob("*.py"), *(ROOT / "obp").rglob("*.py")])
     stamp = tuple((str(f), f.stat().st_mtime_ns, f.stat().st_size) for f in files)
     loaded = sys.modules.get("webapp")
     if loaded is not None and getattr(loaded, "_source_stamp", None) != stamp:
         for name in [m for m in sys.modules if m.split(".")[0] in ("webapp", "obp")]:
             del sys.modules[name]
+        import importlib
+        importlib.invalidate_caches()             # folders may have moved since the last run
     import webapp
     webapp._source_stamp = stamp
 

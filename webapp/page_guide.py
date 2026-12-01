@@ -7,9 +7,9 @@ import streamlit as st
 
 from obp.geometry import Evaluator
 
-from ..charts import warehouse_chart
-from ..common import METHODS, badges, fmt_ul, footer, get_instance, is_en, keep, kpi_row, note, page_header, pct, t
-from ..nav import link
+from .charts import warehouse_chart
+from .common import METHODS, badges, fmt_ul, footer, get_instance, is_en, keep, kpi_row, note, page_header, pct, t
+from .nav import link
 
 
 _SUP = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")

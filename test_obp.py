@@ -1,4 +1,4 @@
-"""Sanity tests.  Run with:  pytest -q   (from the project root)."""
+"""Tests of the engine (obp).  Run with:  python -m pytest -q"""
 import random
 
 import pytest
@@ -11,6 +11,7 @@ from obp.geometry import (Evaluator, Warehouse, tour_largest_gap,
 from obp.instance import Instance, generate_instance
 from obp.local_search import local_search
 from obp.methods import run_method, verify
+from obp.routes import route_segments
 from obp.tabu import tabu_search
 
 WH = Warehouse()
@@ -103,3 +104,18 @@ def test_exact_matches_brute_force():
         sol, info = solve_exact(Evaluator(tiny, routing), routing, time_limit=60)
         assert sol is not None
         assert sol.total == pytest.approx(best)
+
+
+# ------------------------------------------------------------ drawn routes
+# The route drawn by the web interface must have the length used by the algorithms.
+
+@pytest.mark.parametrize("routing", ["s_shape", "largest_gap"])
+@pytest.mark.parametrize("demand", ["UDD", "CBD"])
+def test_drawn_route_length_matches_evaluator(routing, demand):
+    inst = generate_instance(demand, 60, 45, 3)
+    ev = Evaluator(inst, routing)
+    rng = random.Random(0)
+    for _ in range(300):
+        batch = rng.sample(range(inst.n), rng.randint(1, 4))
+        _, length = route_segments(inst, batch, routing)
+        assert length == pytest.approx(ev.length(frozenset(batch)))

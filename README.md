@@ -10,7 +10,7 @@ tournée tient dans un chariot, et l’ensemble fait marcher le préparateur le 
 - **Retrouver** tous ses calculs dans « Mes résultats » et les exporter en CSV.
 - **Comprendre** le problème et les méthodes grâce au guide intégré, sans prérequis.
 
-L’interface est en français.
+L’interface est en français et en anglais.
 
 ## Lancer l’application sur son ordinateur
 
@@ -56,13 +56,13 @@ les distances sont recalculées indépendamment de la méthode.
 
 ## Organisation du code
 
-| Dossier / fichier | Contenu |
+| Fichier / dossier | Contenu |
 |---|---|
 | `streamlit_app.py` | point d’entrée et menu |
-| `webapp/` | interface : `common.py` (textes, méthodes, scénarios prêts, style), `charts.py` (graphiques et plan de l’entrepôt), `widgets.py` (formulaires, panneau de résultat), `views/` (une page par fichier) |
-| `src/obp/` | moteur : entrepôt et parcours, générateur d’instances, méthodes de regroupement, solveur |
+| `obp/` | moteur : entrepôt et parcours (`geometry.py`), générateur d’instances (`instance.py`), méthodes (`construct.py`, `local_search.py`, `ils.py`, `tabu.py`, `abhc.py`, `matheuristic.py`, `exact.py`) |
+| `webapp/` | interface : une page par fichier `page_*.py`, plus `common.py` (méthodes, scénarios, style), `charts.py` (graphiques et plan), `widgets.py` (formulaires et résultats), `importer.py` (import Excel/CSV), `picking.py` (liste de picking), `i18n.py` (français/anglais) |
 | `.streamlit/config.toml` | thème, couleurs et polices |
-| `tests/` | tests automatiques (`python -m pytest -q`) |
+| `test_obp.py`, `test_app.py` | tests automatiques : `python -m pytest -q` |
 
 ## Crédits
 

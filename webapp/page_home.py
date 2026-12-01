@@ -5,9 +5,9 @@ import streamlit as st
 
 from obp.geometry import Evaluator
 
-from ..charts import hero_svg
-from ..common import PRESETS, fmt_ul, footer, get_instance, lang, log_run, method_label, note, pct, run, t
-from ..nav import go, link
+from .charts import hero_svg
+from .common import PRESETS, fmt_ul, footer, get_instance, lang, log_run, method_label, note, pct, run, t
+from .nav import go, link
 
 _P = PRESETS["Petite journée"]
 DEMO = dict(demand=_P["demand"], n=_P["n"], C=_P["C"], k=_P["k"], routing="s_shape")   # same dict as the form

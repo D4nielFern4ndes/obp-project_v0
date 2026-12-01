@@ -6,11 +6,11 @@ from typing import Any, Dict, List
 import pandas as pd
 import streamlit as st
 
-from ..charts import method_bars, scatter_tradeoff
-from ..common import (best_methods, dcol, empty_state, fmt_d, fmt_ul, footer, fr, history_file, join_fr, kpi_row,
+from .charts import method_bars, scatter_tradeoff
+from .common import (best_methods, dcol, empty_state, fmt_d, fmt_ul, footer, fr, history_file, join_fr, kpi_row,
                       method_key, method_label, note, num_cols, page_header, pct, restore_history, run, scenario_key,
                       scenario_title, t, tcols, to_disp)
-from ..nav import go, link
+from .nav import go, link
 
 
 ORIGINS = {"Simulation": "Simulation", "Essai en un clic": "One-click try",

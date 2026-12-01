@@ -8,9 +8,9 @@ import streamlit as st
 
 from obp.geometry import Evaluator
 
-from ..charts import aisle_bars, histogram, warehouse_chart
-from ..common import dcol, demand_label, fmt_ul, fmt_walk, fr, footer, get_instance, instance_json, kpi_row, order_namer, page_header, t, tcol, tcols, to_disp
-from ..widgets import scenario_form
+from .charts import aisle_bars, histogram, warehouse_chart
+from .common import dcol, demand_label, fmt_ul, fmt_walk, fr, footer, get_instance, instance_json, kpi_row, order_namer, page_header, t, tcol, tcols, to_disp
+from .widgets import scenario_form
 
 
 @st.cache_data(show_spinner=False)

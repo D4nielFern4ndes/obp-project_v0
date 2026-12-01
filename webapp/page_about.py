@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from ..common import REPO_URL, footer, page_header, t
+from .common import REPO_URL, footer, page_header, t
 
 
 def render() -> None:

@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import streamlit as st
 
-from ..common import (METHODS, empty_state, footer, loader, log_run, method_key, method_label, page_header, run,
+from .common import (METHODS, empty_state, footer, loader, log_run, method_key, method_label, page_header, run,
                       scenario_title, t)
-from ..nav import link
-from ..widgets import method_form, result_view, scenario_form, seed_of
+from .nav import link
+from .widgets import method_form, result_view, scenario_form, seed_of
 
 
 def _save(last: dict) -> None:
