@@ -116,7 +116,7 @@ comme la taille du chariot.
             r = run(h["scn"], h["spec"], h["seed"])
             note(f"**Votre dernier calcul.** {method_label(h['spec'])} sur {h['scn']['n']} commandes : "
                  f"{fr(r['row']['total'], 0)} UL en {r['row']['n_batches']} tournées, soit "
-                 f"{pct(r['impr'])} de marche en moins que la référence C&W(ii).", "key")
+                 f"{pct(r['saving'])} de marche en moins qu’en préparant chaque commande seule.", "key")
             st.write("")
             link("history", f"Voir mes résultats ({len(hist)} calcul{'s' if len(hist) > 1 else ''})",
                  ":material/history:")

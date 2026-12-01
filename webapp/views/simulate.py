@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import streamlit as st
 
-from ..common import empty_state, footer, log_run, method_label, page_header, run, scenario_title
+from ..common import (METHODS, empty_state, footer, loader, log_run, method_key, method_label, page_header, run,
+                      scenario_title)
 from ..nav import link
 from ..widgets import method_form, result_view, scenario_form, seed_of
 
@@ -43,14 +44,17 @@ def render() -> None:
                        "Une limite de temps existe dans les réglages avancés.")
     with right:
         if go:
-            with st.spinner(f"Calcul en cours : {method_label(spec)} sur {scn['n']} commandes…"):
-                try:
-                    run(scn, spec, seed_of("sim"))
-                    log_run(scn, spec, seed_of("sim"), "Simulation")
-                    st.session_state["sim_last"] = dict(scn=scn, spec=spec, seed=seed_of("sim"))
-                except Exception as exc:
-                    st.error(f"Le calcul n’a pas abouti ({type(exc).__name__} : {exc}). Essayez un scénario "
-                             "plus petit ou une autre méthode.")
+            ph = loader(f"Calcul en cours : {method_label(spec)}",
+                        f"{scn['n']} commandes, chariot de {scn['C']} articles. Durée habituelle pour 60 commandes : "
+                        f"{METHODS[method_key(spec)]['speed']}. Le résultat s’affichera ici.")
+            try:
+                run(scn, spec, seed_of("sim"))
+                log_run(scn, spec, seed_of("sim"), "Simulation")
+                st.session_state["sim_last"] = dict(scn=scn, spec=spec, seed=seed_of("sim"))
+            except Exception as exc:
+                st.error(f"Le calcul n’a pas abouti ({type(exc).__name__} : {exc}). Essayez un scénario "
+                         "plus petit ou une autre méthode.")
+            ph.empty()
         last = st.session_state.get("sim_last")
         if not last:
             empty_state("Le résultat s’affichera ici",

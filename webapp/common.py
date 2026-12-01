@@ -15,14 +15,16 @@ from typing import Any, Dict, List, Optional, Tuple
 import pandas as pd
 import streamlit as st
 
-from obp.construct import clarke_wright
 from obp.geometry import Evaluator
 from obp.instance import Instance, generate_instance, load_instance, save_instance
 from obp.methods import DEFAULTS, run_method
 
 ROOT = Path(__file__).resolve().parent.parent
 REPO_URL = "https://github.com/D4nielFern4ndes/obp-project"
-EXACT_MAX_N = 30
+EXACT_MAX_N = 30          # the exact model enumerates every feasible tour
+EXACT_MAX_C = 60
+MIN_N, MAX_N = 5, 200     # custom scenario limits
+MIN_C, MAX_C = 25, 120    # an order holds up to 25 items
 PALETTE = {"teal": "#1F5FBF", "navy": "#14213D", "orange": "#EDA100", "grey": "#AEB9C4",
            "green": "#1baf7a", "light": "#E6EBF0"}
 
@@ -38,7 +40,7 @@ METHODS: Dict[str, Dict[str, Any]] = {
                speed="instantané",
                idea="On regroupe d’abord les paires de commandes qui font économiser le plus de marche, puis on recalcule les économies après chaque regroupement.",
                analogy="On met ensemble les clients qui habitent dans la même rue.",
-               role="La référence de l’application : tous les gains affichés sont mesurés par rapport à elle. Résultat immédiat et déjà bon."),
+               role="Quand il faut un résultat immédiat : déjà nettement meilleur qu’un regroupement dans l’ordre d’arrivée."),
     "ls": dict(name="Recherche locale (LS)", short="Recherche locale", family="Amélioration",
                speed="< 1 s",
                idea="Part de C&W(ii) et teste tous les échanges ou déplacements d’une commande entre deux tournées ; garde le meilleur tant qu’il améliore.",
@@ -73,9 +75,9 @@ METHODS: Dict[str, Dict[str, Any]] = {
                   speed="variable", exact=True,
                   idea="Énumère toutes les tournées possibles et laisse un solveur choisir la combinaison optimale.",
                   analogy="Essayer toutes les combinaisons : parfait, mais impossible dès que le problème grandit.",
-                  role=f"Pour connaître la meilleure solution possible sur un petit cas (jusqu’à {EXACT_MAX_N} commandes)."),
+                  role=f"Pour connaître la meilleure solution possible sur un petit cas (jusqu’à {EXACT_MAX_N} commandes et un chariot de {EXACT_MAX_C} articles)."),
 }
-PICK = {"fcfs": "Premier arrivé, premier servi", "cw": "Économies C&W(ii)", "ls": "Recherche locale", "ils1": "Recherche locale itérée 1", "ils2": "Recherche locale itérée 2", "ts": "Recherche tabou (conseillée)", "abhc": "ABHC", "math_ts": "Matheuristique (tabou + solveur)", "exact": "Modèle exact (≤ 30 commandes)"}
+PICK = {"fcfs": "Premier arrivé, premier servi", "cw": "Économies C&W(ii)", "ls": "Recherche locale", "ils1": "Recherche locale itérée 1", "ils2": "Recherche locale itérée 2", "ts": "Recherche tabou (conseillée)", "abhc": "ABHC", "math_ts": "Matheuristique (tabou + solveur)", "exact": "Modèle exact (petites journées)"}
 SPEC_DEFAULT = {"math_ts": "math_ts:sources=imp+inc"}      # recommended setting
 
 
@@ -174,11 +176,12 @@ def _run_cached(demand: str, n: int, C: int, k: int, js: Optional[str], routing:
                 spec: str, seed: int) -> Dict[str, Any]:
     inst = _instance_from(demand, n, C, k, js)
     row, sol = run_method(inst, routing, spec, seed=seed, return_solution=True)
-    cw = clarke_wright(Evaluator(inst, routing)).total
+    ev = Evaluator(inst, routing)
+    alone = sum(ev.length(frozenset([j])) for j in range(inst.n))   # one tour per order, no batching
     return dict(row=row, extra=json.loads(row["extra"]) if row.get("extra") else {},
                 trace=json.loads(row["trace"]),
                 batches=[sorted(b) for b in sol.nonempty()] if sol is not None else [],
-                cw=cw, impr=100.0 * (cw - row["total"]) / cw)
+                alone=alone, saving=100.0 * (alone - row["total"]) / alone)
 
 
 def run(scn: Dict[str, Any], spec: str, seed: int = 0) -> Dict[str, Any]:
@@ -292,6 +295,28 @@ def note(text: str, kind: str = "") -> None:
     st.markdown(f'<div class="note {kind}">{_md(text)}</div>', unsafe_allow_html=True)
 
 
+LOADER_CSS = """
+<style>
+.loader {display: flex; gap: 1.1rem; align-items: center; background: var(--paper); border: 1px solid var(--line);
+         border-left: 4px solid var(--tape); border-radius: 10px; padding: 1.1rem 1.3rem; margin: .4rem 0 1rem 0;}
+.loader .ring {width: 34px; height: 34px; flex: 0 0 34px; border-radius: 50%; border: 4px solid #E6EBF0;
+               border-top-color: var(--route); animation: obp-spin .9s linear infinite;}
+.loader b {display: block; color: var(--ink); font-size: 1.05rem;}
+.loader span {color: var(--muted); font-size: .92rem;}
+@keyframes obp-spin {to {transform: rotate(360deg);}}
+@media (prefers-reduced-motion: reduce) {.loader .ring {animation-duration: 3s;}}
+</style>
+"""
+
+
+def loader(title: str, text: str = "") -> Any:
+    """Show an animated 'calculation in progress' card; returns the placeholder to clear afterwards."""
+    ph = st.empty()
+    ph.markdown(LOADER_CSS + f'<div class="loader" role="status"><div class="ring"></div><div><b>{title}</b>'
+                f'<span>{_md(text)}</span></div></div>', unsafe_allow_html=True)
+    return ph
+
+
 def empty_state(title: str, text: str) -> None:
     st.markdown(f'<div class="empty"><span class="t">{title}</span>{_md(text)}</div>', unsafe_allow_html=True)
 
@@ -329,15 +354,19 @@ def num_cols(df: pd.DataFrame) -> Dict[str, Any]:
 
 
 def runs_frame(runs: List[Tuple[str, Dict[str, Any]]]) -> pd.DataFrame:
-    """Table of (label, result) pairs, in French."""
+    """Ranking of (label, result) pairs on the same day: shortest total distance first."""
     rows = []
     for label, r in runs:
         row = r["row"]
         rows.append({"Méthode": label,
                      "Distance totale (UL)": round(row["total"], 1),
-                     "Gain vs C&W(ii) (%)": round(r["impr"], 2),
                      "Tournées": row["n_batches"],
                      "Temps (s)": round(row["time"], 2),
+                     "Gain du regroupement (%)": round(r["saving"], 2),
                      "Itérations": str(int(row["iterations"])) if row["iterations"] else "–",
                      "Solution vérifiée": "✅" if row.get("verified") else "—"})
-    return pd.DataFrame(rows)
+    df = pd.DataFrame(rows).sort_values(["Distance totale (UL)", "Temps (s)"], kind="stable").reset_index(drop=True)
+    best = df["Distance totale (UL)"].min()
+    df.insert(0, "Rang", df["Distance totale (UL)"].rank(method="min").astype(int))
+    df.insert(3, "Écart au meilleur (%)", (100 * (df["Distance totale (UL)"] - best) / best).round(2))
+    return df

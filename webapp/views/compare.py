@@ -7,7 +7,7 @@ import pandas as pd
 import streamlit as st
 
 from ..charts import convergence_chart, lines_by_method, method_bars, scatter_tradeoff
-from ..common import (DEMANDS, EXACT_MAX_N, METHODS, ROUTINGS, SPEC_DEFAULT, empty_state, fr, footer, kpi_row, log_run,
+from ..common import (DEMANDS, EXACT_MAX_C, EXACT_MAX_N, METHODS, ROUTINGS, SPEC_DEFAULT, empty_state, fr, footer, kpi_row, loader, log_run,
                       method_key, method_label, note, num_cols, page_header, pct, run, runs_frame,
                       scenario_title, secs)
 from ..nav import link
@@ -21,15 +21,21 @@ def _spec(key: str) -> str:
 
 
 def _run_many(jobs: List[tuple], origin: str) -> None:
-    """Run (scenario, spec, seed) jobs with a progress bar; cached runs are instantaneous."""
+    """Run (scenario, spec, seed) jobs with a loading card and a progress bar; cached runs are instantaneous."""
+    card = st.empty()
     bar = st.progress(0.0, text="Préparation…")
     for i, (scn, spec, seed) in enumerate(jobs):
-        bar.progress(i / len(jobs), text=f"Calcul {i + 1} sur {len(jobs)} : {method_label(spec)}…")
+        with card:
+            loader(f"Calcul {i + 1} sur {len(jobs)} : {method_label(spec)}",
+                   f"{scn['n']} commandes, chariot de {scn['C']} articles. Durée habituelle pour 60 commandes : "
+                   f"{METHODS[method_key(spec)]['speed']}.")
+        bar.progress(i / len(jobs), text=f"{i} calcul{'s' if i > 1 else ''} terminé{'s' if i > 1 else ''} sur {len(jobs)}")
         try:
             run(scn, spec, seed)
             log_run(scn, spec, seed, origin)
         except Exception as exc:
             st.error(f"{method_label(spec)} n’a pas abouti ({type(exc).__name__} : {exc}).")
+    card.empty()
     bar.empty()
 
 
@@ -42,14 +48,16 @@ def _methods_tab() -> None:
             scn = scenario_form("cmpm", default="Petite journée")
         with st.container(border=True):
             st.markdown("#### Les méthodes")
-            keys = [k for k in METHODS if not (k == "exact" and scn and scn["n"] > EXACT_MAX_N)]
+            too_big = bool(scn and (scn["n"] > EXACT_MAX_N or scn["C"] > EXACT_MAX_C))
+            keys = [k for k in METHODS if not (k == "exact" and too_big)]
             sel = st.pills("Méthodes à comparer", keys, selection_mode="multi",
                            default=[k for k in QUICK if k in keys], key="cmpm_sel",
                            format_func=lambda k: METHODS[k]["short"], label_visibility="collapsed")
             total = " · ".join(f"{METHODS[k]['short']} {METHODS[k]['speed']}" for k in sel) if sel else ""
             st.caption(("Temps indicatifs pour 60 commandes : " + total) if sel else "Choisissez au moins une méthode.")
-            if scn and scn["n"] > EXACT_MAX_N:
-                st.caption(f"Le modèle exact n’est proposé que jusqu’à {EXACT_MAX_N} commandes.")
+            if too_big:
+                st.caption(f"Le modèle exact n’est proposé que jusqu’à {EXACT_MAX_N} commandes et un chariot de "
+                           f"{EXACT_MAX_C} articles.")
         go = st.button("Comparer les méthodes", type="primary", width="stretch", icon=":material/compare_arrows:",
                        disabled=not (scn and sel))
     with right:
@@ -64,33 +72,34 @@ def _methods_tab() -> None:
                         "la comparaison est équitable.")
             return
         results = [(method_label(s), run(last["scn"], s, 0)) for s in last["specs"]]
-        keys = [method_key(s) for s in last["specs"]]
-        df = runs_frame(results)
-        ib = df["Distance totale (UL)"].idxmin()
-        best = df.loc[ib]
+        kmap = {method_label(s): method_key(s) for s in last["specs"]}
+        df = runs_frame(results)                       # ranked: shortest distance first
+        keys = [kmap[m] for m in df["Méthode"]]
+        best = df.iloc[0]
+        worst = df.iloc[-1]
         near = df[df["Distance totale (UL)"] <= best["Distance totale (UL)"] * 1.002].sort_values("Temps (s)").iloc[0]
         st.markdown("### Résultat de la comparaison")
         st.caption(scenario_title(last["scn"]))
         kpi_row([
-            ("Distance la plus courte", best["Méthode"], f"{fr(best['Distance totale (UL)'], 0)} UL, "
-             f"{pct(best['Gain vs C&W(ii) (%)'])} de moins que C&W(ii)", True),
-            ("Meilleur compromis", near["Méthode"], f"à 0,2 % du meilleur, en {secs(near['Temps (s)'])}", False),
-            ("Écart entre la pire et la meilleure",
-             pct(100 * (df["Distance totale (UL)"].max() - best["Distance totale (UL)"]) / df["Distance totale (UL)"].max()),
-             "de marche évitée en choisissant bien", False),
+            ("Meilleure méthode", best["Méthode"], f"{fr(best['Distance totale (UL)'], 0)} UL en "
+             f"{best['Tournées']} tournées", True),
+            ("Meilleur compromis", near["Méthode"],
+             "la meilleure, et la plus rapide" if near["Méthode"] == best["Méthode"]
+             else f"à moins de 0,2 % de la meilleure, en {secs(near['Temps (s)'])}", False),
+            ("Écart avec la moins bonne", pct(worst["Écart au meilleur (%)"]),
+             f"de marche en plus avec {worst['Méthode']}", False),
         ])
         st.write("")
-        t1, t2, t3 = st.tabs(["Gain par méthode", "Qualité ou rapidité ?", "Progression du calcul"])
+        t1, t2, t3 = st.tabs(["Classement", "Qualité ou rapidité ?", "Progression du calcul"])
         with t1:
-            st.altair_chart(method_bars(df, "Gain vs C&W(ii) (%)", keys), width="stretch")
-            st.caption("Marche économisée par rapport à la méthode de référence C&W(ii). Une valeur négative "
-                       "veut dire que la méthode fait marcher davantage.")
+            st.altair_chart(method_bars(df, "Écart au meilleur (%)", keys, zero_label="meilleure"), width="stretch")
+            st.caption("Marche en plus par rapport à la meilleure méthode de cette comparaison : 0 % pour la "
+                       "meilleure, plus la barre est longue, plus la méthode fait marcher.")
         with t2:
-            st.altair_chart(scatter_tradeoff(df, keys, "Temps (s)", "Gain vs C&W(ii) (%)"), width="stretch")
-            st.caption("En haut à gauche : les méthodes à la fois bonnes et rapides.")
+            st.altair_chart(scatter_tradeoff(df, keys, "Temps (s)", "Distance totale (UL)"), width="stretch")
+            st.caption("En bas à gauche : les méthodes qui font peu marcher et calculent vite.")
         with t3:
-            ch = convergence_chart([dict(label=lbl, key=k, res=r) for (lbl, r), k in zip(results, keys)],
-                                   results[0][1]["cw"])
+            ch = convergence_chart([dict(label=lbl, key=kmap[lbl], res=r) for lbl, r in results])
             if ch is None:
                 st.caption("Aucune des méthodes choisies n’a de progression à montrer.")
             else:
@@ -113,8 +122,9 @@ def _saved_tab() -> None:
             name = st.text_input("Nom du scénario", value=default, key="cmps_name")
             if st.button("Calculer et ajouter", type="primary", width="stretch", icon=":material/add:",
                          disabled=not (scn and spec and ok)):
-                with st.spinner("Calcul en cours…"):
-                    run(scn, spec, 0)
+                ph = loader(f"Calcul en cours : {method_label(spec)}", f"{scn['n']} commandes.")
+                run(scn, spec, 0)
+                ph.empty()
                 log_run(scn, spec, 0, "Scénario enregistré")
                 saved.append(dict(name=name or default, scn=scn, spec=spec, seed=0))
                 st.rerun()
@@ -136,18 +146,18 @@ def _saved_tab() -> None:
                          "Méthode": method_label(s["spec"]),
                          "Distance totale (UL)": round(r["row"]["total"], 1),
                          "Distance par commande (UL)": round(r["row"]["total"] / s["scn"]["n"], 1),
-                         "Gain vs C&W(ii) (%)": round(r["impr"], 2), "Tournées": r["row"]["n_batches"],
+                         "Gain du regroupement (%)": round(r["saving"], 2), "Tournées": r["row"]["n_batches"],
                          "Temps (s)": round(r["row"]["time"], 2)})
         df = pd.DataFrame(rows)
         st.markdown(f"### Vos {len(df)} scénarios")
-        t1, t2 = st.tabs(["Distance par commande", "Gain de la méthode"])
+        t1, t2 = st.tabs(["Distance par commande", "Gain du regroupement"])
         with t1:
             st.altair_chart(method_bars(df, "Distance par commande (UL)", keys, label="Scénario", fmt=".1f",
                                         unit=" UL"), width="stretch")
             st.caption("Permet de comparer des scénarios de tailles différentes : moins, c’est mieux.")
         with t2:
-            st.altair_chart(method_bars(df, "Gain vs C&W(ii) (%)", keys, label="Scénario"), width="stretch")
-            st.caption("Ce que la méthode apporte par rapport à la référence C&W(ii), sur le même scénario.")
+            st.altair_chart(method_bars(df, "Gain du regroupement (%)", keys, label="Scénario"), width="stretch")
+            st.caption("Marche évitée en regroupant les commandes, par rapport à une tournée par commande.")
         st.dataframe(df, hide_index=True, width="stretch", column_config=num_cols(df))
         c1, c2, c3 = st.columns([2, 1, 1], vertical_alignment="bottom")
         rm = c1.multiselect("Retirer des scénarios", [s["name"] for s in saved], key="cmps_rm",
@@ -166,7 +176,7 @@ PARAMS = {
     "Type de demande": ("demand", list(DEMANDS), lambda v: "Uniforme" if v == "UDD" else "Par classes"),
     "Parcours du préparateur": ("routing", list(ROUTINGS), lambda v: ROUTINGS[v].split(" (")[0]),
 }
-METRICS = {"Distance par commande (UL)": "Distance par commande", "Gain vs C&W(ii) (%)": "Gain sur C&W(ii)",
+METRICS = {"Distance par commande (UL)": "Distance par commande", "Gain du regroupement (%)": "Gain du regroupement",
            "Tournées": "Nombre de tournées", "Temps (s)": "Temps de calcul"}
 
 
@@ -213,7 +223,7 @@ def _sensitivity_tab() -> None:
                 rows.append({last["pname"]: fmt(v), "Méthode": METHODS[m]["short"],
                              "Distance totale (UL)": round(r["row"]["total"], 1),
                              "Distance par commande (UL)": round(r["row"]["total"] / scn["n"], 1),
-                             "Gain vs C&W(ii) (%)": round(r["impr"], 2), "Tournées": r["row"]["n_batches"],
+                             "Gain du regroupement (%)": round(r["saving"], 2), "Tournées": r["row"]["n_batches"],
                              "Temps (s)": round(r["row"]["time"], 2)})
         df = pd.DataFrame(rows)
         order = [fmt(v) for v in last["vals"]]
@@ -229,8 +239,13 @@ def _sensitivity_tab() -> None:
             note(f"**Lecture ({METHODS[last['meths'][-1]]['short']}).** De « {a[last['pname']]} » à "
                  f"« {b[last['pname']]} », la distance par commande passe de "
                  f"**{fr(a['Distance par commande (UL)'], 1)}** à **{fr(b['Distance par commande (UL)'], 1)} UL**, "
-                 f"le nombre de tournées de **{a['Tournées']}** à **{b['Tournées']}**, et le gain sur C&W(ii) de "
-                 f"**{pct(a['Gain vs C&W(ii) (%)'])}** à **{pct(b['Gain vs C&W(ii) (%)'])}**.")
+                 f"le nombre de tournées de **{a['Tournées']}** à **{b['Tournées']}**, et le gain du regroupement de "
+                 f"**{pct(a['Gain du regroupement (%)'])}** à **{pct(b['Gain du regroupement (%)'])}**.")
+            st.write("")
+        if len(last["meths"]) > 1:
+            winners = df.loc[df.groupby(last["pname"], sort=False)["Distance totale (UL)"].idxmin()]
+            parts = [f"{w[last['pname']]} : **{w['Méthode']}**" for _, w in winners.iterrows()]
+            note("**Meilleure méthode pour chaque valeur.** " + " · ".join(parts) + ".", "key")
             st.write("")
         st.dataframe(df, hide_index=True, width="stretch", column_config=num_cols(df))
         st.download_button("Télécharger le tableau (CSV)", df.to_csv(index=False).encode(), "effet_parametre.csv",

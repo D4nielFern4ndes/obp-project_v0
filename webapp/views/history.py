@@ -20,9 +20,9 @@ def _rows(hist: List[Dict[str, Any]]) -> pd.DataFrame:
                      "_day": scenario_key(h["scn"]), "_key": method_key(h["spec"]),
                      "Méthode": method_label(h["spec"]),
                      "Distance totale (UL)": round(r["row"]["total"], 1),
-                     "Gain vs C&W(ii) (%)": round(r["impr"], 2),
-                     "Marche économisée (UL)": round(r["cw"] - r["row"]["total"], 1),
-                     "Tournées": r["row"]["n_batches"], "Temps (s)": round(r["row"]["time"], 2)})
+                     "Tournées": r["row"]["n_batches"], "Temps (s)": round(r["row"]["time"], 2),
+                     "Gain du regroupement (%)": round(r["saving"], 2),
+                     "_avoided": r["alone"] - r["row"]["total"]})
     return pd.DataFrame(rows)
 
 
@@ -52,18 +52,28 @@ def render() -> None:
     df = _rows(hist)
     days = list(dict.fromkeys(df["_day"]))
     best = df.loc[df.groupby("_day")["Distance totale (UL)"].idxmin()].set_index("_day").loc[days]
-    top = best.loc[best["Gain vs C&W(ii) (%)"].idxmax()]
+    counts = df.groupby("_day")["Méthode"].nunique()
+    contested = best[best.index.map(lambda d: counts[d] >= 2)]       # days where at least two methods competed
+    if len(contested):
+        champ = contested["Méthode"].mode().iloc[0]
+        wins = int((contested["Méthode"] == champ).sum())
+        champ_kpi = ("Méthode la plus souvent meilleure", champ,
+                     f"{wins} journée{'s' if wins > 1 else ''} sur {len(contested)} où plusieurs méthodes ont été "
+                     "testées", True)
+    else:
+        champ_kpi = ("Méthode la plus souvent meilleure", "–", "comparez au moins deux méthodes sur une journée",
+                     True)
     kpi_row([("Calculs lancés", str(len(df)), f"sur {len(days)} journée{'s' if len(days) > 1 else ''}", False),
-             ("Meilleure économie", pct(top["Gain vs C&W(ii) (%)"]), f"{top['Méthode']}, vs C&W(ii)", True),
-             ("Marche économisée", fr(best["Marche économisée (UL)"].sum(), 0) + " UL",
-              "meilleure méthode de chaque journée, vs C&W(ii)", False),
+             champ_kpi,
+             ("Marche évitée grâce au regroupement", fr(best["_avoided"].sum(), 0) + " UL",
+              "meilleure méthode de chaque journée, vs une tournée par commande", False),
              ("Temps de calcul total", fr(df["Temps (s)"].sum(), 1) + " s", "tous calculs confondus", False)])
     st.write("")
     st.caption("L’historique est conservé tant que cet onglet reste ouvert. Téléchargez-le pour le garder.")
 
     st.markdown("### La meilleure méthode pour chaque journée")
-    tab = best.reset_index(drop=True)[["Journée", "Méthode", "Distance totale (UL)", "Gain vs C&W(ii) (%)",
-                                       "Tournées", "Temps (s)"]]
+    tab = best.reset_index(drop=True)[["Journée", "Méthode", "Distance totale (UL)", "Tournées", "Temps (s)",
+                                       "Gain du regroupement (%)"]]
     tab.insert(1, "Méthodes testées", [int((df["_day"] == d).sum()) for d in days])
     tab = tab.rename(columns={"Méthode": "Meilleure méthode"})
     st.dataframe(tab, hide_index=True, width="stretch", column_config=num_cols(tab))
@@ -76,31 +86,34 @@ def render() -> None:
     if len(sub) == 1:
         r = sub.iloc[0]
         note(f"Une seule méthode testée sur cette journée : **{r['Méthode']}**, {fr(r['Distance totale (UL)'], 0)} UL "
-             f"en {r['Tournées']} tournées ({pct(r['Gain vs C&W(ii) (%)'])} vs C&W(ii)). Comparez-la à d’autres "
+             f"en {r['Tournées']} tournées ({pct(r['Gain du regroupement (%)'])} de marche en moins qu’avec une tournée "
+             "par commande). Comparez-la à d’autres "
              "méthodes dans « Comparer des scénarios ».")
     else:
         first = sub.iloc[0]
         quick = sub[sub["Distance totale (UL)"] <= first["Distance totale (UL)"] * 1.002].sort_values("Temps (s)").iloc[0]
-        txt = (f"Sur cette journée, **{first['Méthode']}** donne la tournée la plus courte "
-               f"({fr(first['Distance totale (UL)'], 0)} UL, {pct(first['Gain vs C&W(ii) (%)'])} vs C&W(ii)).")
+        txt = (f"Sur cette journée, **{first['Méthode']}** donne la distance totale la plus courte "
+               f"({fr(first['Distance totale (UL)'], 0)} UL en {first['Tournées']} tournées).")
         if quick["Méthode"] != first["Méthode"]:
             txt += (f" **{quick['Méthode']}** fait presque aussi bien (à moins de 0,2 %) en "
                     f"{fr(quick['Temps (s)'], 2)} s au lieu de {fr(first['Temps (s)'], 2)} s.")
         note(txt, "key")
         st.write("")
-        uniq = sub.drop_duplicates("Méthode")
+        uniq = sub.drop_duplicates("Méthode").copy()
+        b0 = uniq["Distance totale (UL)"].min()
+        uniq["Écart au meilleur (%)"] = (100 * (uniq["Distance totale (UL)"] - b0) / b0).round(2)
         c1, c2 = st.columns(2, gap="large")
         with c1:
-            st.altair_chart(method_bars(uniq[["Méthode", "Gain vs C&W(ii) (%)", "Temps (s)"]],
-                                        "Gain vs C&W(ii) (%)", list(uniq["_key"]),
-                                        title="Marche économisée vs C&W(ii)"), width="stretch")
+            st.altair_chart(method_bars(uniq[["Méthode", "Écart au meilleur (%)", "Distance totale (UL)"]],
+                                        "Écart au meilleur (%)", list(uniq["_key"]), zero_label="meilleure",
+                                        title="Marche en plus par rapport à la meilleure"), width="stretch")
         with c2:
-            st.altair_chart(scatter_tradeoff(uniq[["Méthode", "Gain vs C&W(ii) (%)", "Temps (s)"]],
-                                             list(uniq["_key"]), "Temps (s)", "Gain vs C&W(ii) (%)",
+            st.altair_chart(scatter_tradeoff(uniq[["Méthode", "Distance totale (UL)", "Temps (s)"]],
+                                             list(uniq["_key"]), "Temps (s)", "Distance totale (UL)",
                                              title="Qualité ou rapidité ?"), width="stretch")
 
     st.markdown("### Tous mes calculs")
-    shown = df.drop(columns=["_day", "_key"]).sort_values("N°", ascending=False)
+    shown = df.drop(columns=["_day", "_key", "_avoided"]).sort_values("N°", ascending=False)
     st.dataframe(shown, hide_index=True, width="stretch", height=min(420, 38 + 35 * len(shown)),
                  column_config=num_cols(shown))
     c1, c2, c3 = st.columns([2, 1, 1], vertical_alignment="bottom")

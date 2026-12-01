@@ -149,7 +149,7 @@ def hero_svg(inst: Instance, batch: Sequence[int], routing: str = "s_shape") -> 
 
 
 # ------------------------------------------------------------ convergence
-def convergence_chart(runs: List[Dict[str, Any]], cw_total: Optional[float]) -> Optional[alt.LayerChart]:
+def convergence_chart(runs: List[Dict[str, Any]], ref_total: Optional[float] = None) -> Optional[alt.LayerChart]:
     """Best total distance found so far against time; runs = [{'label','key','res'}]."""
     rows = []
     for r in runs:
@@ -173,8 +173,8 @@ def convergence_chart(runs: List[Dict[str, Any]], cw_total: Optional[float]) -> 
         tooltip=[alt.Tooltip("Méthode:N"), alt.Tooltip("Temps:Q", format=".2f", title="Temps (s)"),
                  alt.Tooltip("Distance:Q", format=".1f", title="Distance (UL)")])
     layers = [line]
-    if cw_total is not None:
-        ref = pd.DataFrame({"y": [cw_total], "x": [df["Temps"].max()], "t": ["Référence C&W(ii)"]})
+    if ref_total is not None:
+        ref = pd.DataFrame({"y": [ref_total], "x": [df["Temps"].max()], "t": ["Référence"]})
         layers += [alt.Chart(ref).mark_rule(color=MUTED, strokeDash=[4, 4]).encode(y="y:Q"),
                    alt.Chart(ref).mark_text(align="right", baseline="top", dy=5, color=MUTED, fontSize=12)
                    .encode(y="y:Q", x="x:Q", text="t:N")]
@@ -183,12 +183,13 @@ def convergence_chart(runs: List[Dict[str, Any]], cw_total: Optional[float]) -> 
 
 # ------------------------------------------------------------ bars
 def method_bars(df: pd.DataFrame, value: str, keys: List[str], label: str = "Méthode",
-                fmt: str = ".2f", unit: str = " %", title: str = "") -> alt.LayerChart:
+                fmt: str = ".2f", unit: str = " %", title: str = "", zero_label: str = "") -> alt.LayerChart:
     """Horizontal bars, one per method, in the method's own colour, value written at the end."""
     d = df.copy()
     d["_k"] = keys
     d["_c"] = [method_color(k) for k in keys]
-    d["_t"] = [f"{v:{fmt}}{unit}".replace(".", ",") for v in d[value]]
+    d["_t"] = [zero_label if (zero_label and abs(v) < 1e-9) else f"{v:{fmt}}{unit}".replace(".", ",")
+               for v in d[value]]
     base = alt.Chart(d, title=title).encode(
         y=alt.Y(f"{label}:N", sort=None, title=None, axis=alt.Axis(labelLimit=220, labelFontSize=13,
                                                                    labelColor=INK, ticks=False, domain=False)),

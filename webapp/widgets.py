@@ -10,7 +10,8 @@ from obp.geometry import Evaluator
 from obp.methods import DEFAULTS
 
 from .charts import convergence_chart, warehouse_chart
-from .common import (DEMANDS, EXACT_MAX_N, METHODS, PICK, PRESETS, ROUTINGS, badges, build_spec, fr,
+from .common import (DEMANDS, EXACT_MAX_C, EXACT_MAX_N, MAX_C, MAX_N, METHODS, MIN_C, MIN_N, PICK, PRESETS,
+                     ROUTINGS, badges, build_spec, fr,
                      get_instance, instance_json, kpi_row, method_key, method_label, note, pct, secs)
 
 CUSTOM, UPLOAD = "Personnalisé", "Importer un fichier"
@@ -30,10 +31,16 @@ def scenario_form(prefix: str, default: str = "Petite journée", routing: bool =
         st.caption(p["text"])
         scn = dict(demand=p["demand"], n=p["n"], C=p["C"], k=p["k"])
     elif choice == CUSTOM:
-        n = st.slider("Nombre de commandes", 10, 100, 40, step=5, key=f"{prefix}_n",
-                      help="Commandes clients à préparer (chacune contient 5 à 25 articles).")
-        C = st.select_slider("Capacité du chariot (articles)", [30, 45, 60, 75], 45, key=f"{prefix}_C",
-                             help="Nombre maximal d’articles par tournée.")
+        c1, c2 = st.columns(2)
+        n = c1.number_input("Nombre de commandes", MIN_N, MAX_N, 40, step=1, key=f"{prefix}_n",
+                            help=f"Commandes clients à préparer, de {MIN_N} à {MAX_N} (chacune contient 5 à 25 "
+                                 "articles). Tapez la valeur ou utilisez − et +.")
+        C = c2.number_input("Capacité du chariot", MIN_C, MAX_C, 45, step=1, key=f"{prefix}_C",
+                            help=f"Nombre maximal d’articles par tournée, de {MIN_C} à {MAX_C}. Au moins 25, car une "
+                                 "commande peut contenir jusqu’à 25 articles.")
+        if n > 100 or C > 90:
+            st.caption(":material/schedule: Grande journée : les méthodes avancées peuvent prendre plusieurs "
+                       "minutes. Une limite de temps est disponible dans les réglages avancés de la méthode.")
         demand = st.radio("Type de demande", list(DEMANDS), format_func=lambda d: DEMANDS[d],
                           key=f"{prefix}_d")
         k = st.number_input("Tirage des commandes (n°)", 0, 99, 0, key=f"{prefix}_k",
@@ -89,10 +96,10 @@ def method_form(prefix: str, scn: Dict[str, Any], default: str = "ts",
     values: Dict[str, Any] = {}
     time_limit = 0
     ok = True
-    if key == "exact" and scn["n"] > EXACT_MAX_N:
+    if key == "exact" and (scn["n"] > EXACT_MAX_N or scn["C"] > EXACT_MAX_C):
         st.warning(f"Le modèle exact essaie toutes les tournées possibles : il est limité à "
-                   f"{EXACT_MAX_N} commandes. Choisissez « Petite journée » ou un scénario personnalisé "
-                   f"plus petit.")
+                   f"{EXACT_MAX_N} commandes et à un chariot de {EXACT_MAX_C} articles. Choisissez « Petite "
+                   f"journée » ou un scénario personnalisé plus petit.")
         ok = False
     if key == "math_ts":
         values["sources"] = ["imp", "inc"]
@@ -153,20 +160,12 @@ def seed_of(prefix: str) -> int:
 
 
 # --------------------------------------------------------------- result
-def interpretation(spec: str, res: Dict[str, Any]) -> str:
+def interpretation(spec: str, res: Dict[str, Any], n_orders: int) -> str:
     row = res["row"]
     name = method_label(spec)
-    saved = res["cw"] - row["total"]
-    if abs(res["impr"]) < 1e-9:
-        txt = (f"**{name}** donne la solution de référence : {fr(row['total'], 0)} unités de longueur "
-               f"à parcourir en {row['n_batches']} tournées.")
-    elif res["impr"] > 0:
-        txt = (f"**{name}** fait marcher **{pct(res['impr'])} de moins** que la méthode de référence "
-               f"C&W(ii), soit **{fr(saved, 0)} unités de longueur** économisées, en "
-               f"{row['n_batches']} tournées.")
-    else:
-        txt = (f"**{name}** fait marcher **{pct(-res['impr'])} de plus** que la méthode de référence "
-               f"C&W(ii) : c’est le prix d’un regroupement sans optimisation.")
+    txt = (f"**{name}** regroupe les {n_orders} commandes en **{row['n_batches']} tournées** : "
+           f"**{fr(row['total'], 0)} UL** de marche au total, contre {fr(res['alone'], 0)} UL si chaque commande "
+           f"était préparée seule, soit **{pct(res['saving'])} de marche en moins**.")
     ex = res["extra"]
     if "solver_calls" in ex:
         gain = 100 * (ex["search_best"] - row["total"]) / ex["search_best"] if ex.get("search_best") else 0
@@ -177,22 +176,25 @@ def interpretation(spec: str, res: Dict[str, Any]) -> str:
         else:
             txt += (f" Le solveur n’a pas trouvé mieux que le tabou"
                     f"{' dans le temps imparti' if limit else ''} : la solution du tabou est conservée.")
+    txt += (" Pour savoir si une autre méthode fait encore mieux sur cette journée, comparez-les dans "
+            "« Comparer des scénarios ».")
     return txt
 
 
 def result_view(prefix: str, scn: Dict[str, Any], spec: str, res: Dict[str, Any]) -> None:
     inst = get_instance(scn)
     row = res["row"]
+    fill = 100 * sum(inst.sizes) / (inst.C * max(row["n_batches"], 1))
     kpi_row([
-        ("Distance totale", fr(row["total"], 0) + " UL", "unités de longueur à parcourir", False),
-        ("Marche économisée", pct(res["impr"]),
-         "par rapport à la référence C&W(ii)" if res["impr"] >= 0 else "de plus que C&W(ii)", True),
-        ("Tournées", str(row["n_batches"]), f"chariot de {inst.C} articles", False),
+        ("Distance totale", fr(row["total"], 0) + " UL", "à parcourir pour toutes les commandes", False),
+        ("Gain du regroupement", pct(res["saving"]),
+         f"de marche en moins qu’avec une tournée par commande ({fr(res['alone'], 0)} UL)", True),
+        ("Tournées", str(row["n_batches"]), f"chariot rempli à {fr(fill, 0)} % en moyenne", False),
         ("Temps de calcul", secs(row["time"]),
          f"{int(row['iterations'])} itérations" if row["iterations"] else "calcul direct", False),
     ])
     st.write("")
-    note(interpretation(spec, res), "key")
+    note(interpretation(spec, res, inst.n), "key")
     st.write("")
     t1, t2, t3, t4 = st.tabs(["Plan de l’entrepôt", "Liste des tournées", "Progression du calcul",
                               "En temps de marche"])
@@ -233,7 +235,7 @@ def result_view(prefix: str, scn: Dict[str, Any], spec: str, res: Dict[str, Any]
         c2.download_button("Télécharger l’instance (JSON)", instance_json(inst), f"{inst.name}.json",
                            "application/json", key=f"{prefix}_dli", icon=":material/download:", width="stretch")
     with t3:
-        ch = convergence_chart([dict(label=method_label(spec), key=method_key(spec), res=res)], res["cw"])
+        ch = convergence_chart([dict(label=method_label(spec), key=method_key(spec), res=res)])
         if ch is None:
             st.caption("Cette méthode construit sa solution en une fois : il n’y a pas de progression à "
                        "montrer. Essayez la recherche tabou ou la matheuristique.")
@@ -246,11 +248,11 @@ def result_view(prefix: str, scn: Dict[str, Any], spec: str, res: Dict[str, Any]
         lu = c1.number_input("Longueur d’une unité (m)", 0.1, 5.0, 1.0, 0.1, key=f"{prefix}_lu",
                              help="1 unité = la largeur d’un emplacement de stockage, souvent proche d’un mètre.")
         v = c2.number_input("Vitesse de marche (km/h)", 1.0, 8.0, 3.6, 0.1, key=f"{prefix}_v")
-        saved_m = (res["cw"] - row["total"]) * lu
+        saved_m = (res["alone"] - row["total"]) * lu
         minutes = saved_m / (v * 1000 / 60)
         total_min = row["total"] * lu / (v * 1000 / 60)
         kpi_row([("Distance parcourue", fr(row["total"] * lu / 1000, 2) + " km", f"pour {inst.n} commandes", False),
                  ("Temps de marche", fr(total_min, 0) + " min", "hors temps de prélèvement", False),
-                 ("Économie vs C&W(ii)" if saved_m >= 0 else "Surcoût vs C&W(ii)", fr(abs(minutes), 1) + " min",
+                 ("Marche évitée grâce au regroupement", fr(abs(minutes), 0) + " min",
                   fr(abs(saved_m), 0) + " m de marche", True)])
         st.caption("Hypothèses à ajuster. Sur une journée de plusieurs vagues de commandes, l’effet s’additionne.")

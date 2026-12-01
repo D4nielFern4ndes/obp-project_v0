@@ -181,13 +181,16 @@ def _reading() -> None:
     st.markdown("""
 | Indicateur | Ce qu’il mesure | Comment le lire |
 |---|---|---|
-| **Distance totale (UL)** | La somme des longueurs de toutes les tournées | Plus c’est petit, mieux c’est |
-| **Gain vs C&W(ii)** | L’économie par rapport à la méthode de référence | +5 % = 5 % de marche en moins |
+| **Distance totale (UL)** | La somme des longueurs de toutes les tournées | Plus c’est petit, mieux c’est : c’est le critère qui désigne la meilleure méthode |
+| **Gain du regroupement** | La marche évitée par rapport à une tournée par commande | 60 % = le préparateur marche 60 % de moins que s’il préparait chaque commande seule |
+| **Écart au meilleur** | Dans une comparaison, la marche en plus par rapport à la meilleure méthode | 0 % = la meilleure ; 2 % = 2 % de marche en plus |
 | **Nombre de tournées** | Combien de fois le préparateur part du dépôt | Dépend surtout de la capacité du chariot |
 | **Temps de calcul** | Le temps pris par l’ordinateur | Compromis qualité / rapidité |
 | **Solution vérifiée** | Chaque commande dans une seule tournée, capacité respectée | ✅ = solution valide |
 """)
-    st.latex(r"\text{Gain} = 100 \times \frac{d_{\text{C\&W(ii)}} - d_{\text{méthode}}}{d_{\text{C\&W(ii)}}}")
+    st.latex(r"\text{Gain du regroupement} = 100 \times \frac{d_{\text{une tournée par commande}} - d_{\text{méthode}}}"
+             r"{d_{\text{une tournée par commande}}}")
+    st.latex(r"\text{Écart au meilleur} = 100 \times \frac{d_{\text{méthode}} - d_{\text{meilleure}}}{d_{\text{meilleure}}}")
     st.markdown("""
 **Courbe de convergence.** Elle montre la meilleure distance trouvée au fil du temps : une courbe qui
 descend vite puis s’aplatit signifie que la méthode a trouvé l’essentiel du gain rapidement.
@@ -234,7 +237,8 @@ def _glossary() -> None:
         "Optimum local": "Solution qu’aucune petite modification n’améliore, sans être forcément la meilleure.",
         "Solveur": "Logiciel qui résout un modèle mathématique (ici HiGHS).",
         "UL (unité de longueur)": "Unité de distance utilisée partout : la largeur d’un emplacement de stockage.",
-        "C&W(ii)": "Heuristique d’économies de Clarke et Wright ; tous les gains sont mesurés par rapport à elle.",
+        "C&W(ii)": "Heuristique d’économies de Clarke et Wright : regroupe d’abord les commandes qui partagent le plus de chemin.",
+        "Gain du regroupement": "Marche évitée en regroupant les commandes, par rapport à une tournée par commande.",
         "Graine aléatoire": "Nombre qui fixe le hasard d’une méthode : même graine, même résultat.",
     }
     st.markdown("#### Glossaire")
