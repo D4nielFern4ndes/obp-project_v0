@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import pandas as pd
 import streamlit as st
 
-from obp.geometry import Evaluator
+from obp.geometry import Evaluator, Warehouse
 from obp.instance import Instance, generate_instance, load_instance, save_instance
 from obp.methods import DEFAULTS, run_method
 
@@ -25,6 +25,9 @@ EXACT_MAX_N = 30          # the exact model enumerates every feasible tour
 EXACT_MAX_C = 60
 MIN_N, MAX_N = 5, 200     # custom scenario limits
 MIN_C, MAX_C = 25, 120    # an order holds up to 25 items
+AISLES_DEFAULT, SLOTS_DEFAULT = 10, 45            # default warehouse: 10 aisles, 45 locations per side
+MIN_AISLES, MAX_AISLES = 2, 20
+MIN_SLOTS, MAX_SLOTS = 10, 60
 PALETTE = {"teal": "#1F5FBF", "navy": "#14213D", "orange": "#EDA100", "grey": "#AEB9C4",
            "green": "#1baf7a", "light": "#E6EBF0"}
 
@@ -144,10 +147,17 @@ DEMANDS = {"UDD": "Uniforme (tous les produits aussi demandés)",
            "CBD": "Par classes (quelques produits très demandés)"}
 
 
+def wh_of(scn: Dict[str, Any]) -> Tuple[int, int]:
+    """(aisles, locations per side) of a generated scenario."""
+    return int(scn.get("aisles", AISLES_DEFAULT)), int(scn.get("slots", SLOTS_DEFAULT))
+
+
 def scenario_key(scn: Dict[str, Any]) -> str:
     if scn.get("json"):
         return "json:" + hashlib.md5(scn["json"].encode()).hexdigest()[:10]
-    return f"{scn['demand']}|{scn['n']}|{scn['C']}|{scn['k']}"
+    a, sl = wh_of(scn)
+    extra = "" if (a, sl) == (AISLES_DEFAULT, SLOTS_DEFAULT) else f"|{a}x{sl}"
+    return f"{scn['demand']}|{scn['n']}|{scn['C']}|{scn['k']}{extra}"
 
 
 def scenario_title(scn: Dict[str, Any]) -> str:
@@ -156,21 +166,27 @@ def scenario_title(scn: Dict[str, Any]) -> str:
     else:
         base = (f"{scn['n']} commandes, chariot de {scn['C']} articles, demande "
                 f"{'uniforme' if scn['demand'] == 'UDD' else 'par classes'}")
+        a, sl = wh_of(scn)
+        if (a, sl) != (AISLES_DEFAULT, SLOTS_DEFAULT):
+            base += f", entrepôt de {a} allées × {2 * sl} emplacements"
     return f"{base}, parcours {'en S' if scn['routing'] == 's_shape' else 'au plus grand écart'}"
 
 
 @st.cache_data(show_spinner=False, max_entries=64)
-def _instance_from(demand: str, n: int, C: int, k: int, js: Optional[str]) -> Instance:
+def _instance_from(demand: str, n: int, C: int, k: int, js: Optional[str],
+                   aisles: int = AISLES_DEFAULT, slots: int = SLOTS_DEFAULT) -> Instance:
     if js:
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
             f.write(js)
         return load_instance(f.name)
-    return generate_instance(demand, n, C, k)
+    if (aisles, slots) == (AISLES_DEFAULT, SLOTS_DEFAULT):
+        return generate_instance(demand, n, C, k)
+    return generate_instance(demand, n, C, k, wh=Warehouse(n_aisles=aisles, slots_per_side=slots))
 
 
 def get_instance(scn: Dict[str, Any]) -> Instance:
     return _instance_from(scn.get("demand", "UDD"), int(scn.get("n", 0)), int(scn.get("C", 0)),
-                          int(scn.get("k", 0)), scn.get("json"))
+                          int(scn.get("k", 0)), scn.get("json"), *wh_of(scn))
 
 
 def instance_json(inst: Instance) -> bytes:
@@ -181,8 +197,8 @@ def instance_json(inst: Instance) -> bytes:
 
 @st.cache_data(show_spinner=False, max_entries=256)
 def _run_cached(demand: str, n: int, C: int, k: int, js: Optional[str], routing: str,
-                spec: str, seed: int) -> Dict[str, Any]:
-    inst = _instance_from(demand, n, C, k, js)
+                spec: str, seed: int, aisles: int = AISLES_DEFAULT, slots: int = SLOTS_DEFAULT) -> Dict[str, Any]:
+    inst = _instance_from(demand, n, C, k, js, aisles, slots)
     row, sol = run_method(inst, routing, spec, seed=seed, return_solution=True)
     ev = Evaluator(inst, routing)
     alone = sum(ev.length(frozenset([j])) for j in range(inst.n))   # one tour per order, no batching
@@ -195,7 +211,7 @@ def _run_cached(demand: str, n: int, C: int, k: int, js: Optional[str], routing:
 def run(scn: Dict[str, Any], spec: str, seed: int = 0) -> Dict[str, Any]:
     """Run one method on one scenario (cached: the same run is instantaneous the second time)."""
     return _run_cached(scn.get("demand", "UDD"), int(scn.get("n", 0)), int(scn.get("C", 0)),
-                       int(scn.get("k", 0)), scn.get("json"), scn["routing"], spec, int(seed))
+                       int(scn.get("k", 0)), scn.get("json"), scn["routing"], spec, int(seed), *wh_of(scn))
 
 
 # ------------------------------------------------------------ formatting
@@ -248,6 +264,15 @@ def fmt_walk(x_ul: float) -> str:
     """Walking time of a distance in UL: '37 min' or '1 h 27 min'."""
     m = int(round(walk_minutes(x_ul)))
     return f"{m} min" if m < 60 else f"{m // 60} h {m % 60:02d} min"
+
+
+def warehouse_text(inst: Instance) -> str:
+    """One-line description of the warehouse of an instance."""
+    wh = inst.wh
+    per = 2 * wh.slots_per_side
+    return (f"**{wh.n_aisles} allées** de **{per} emplacements** ({wh.slots_per_side} de chaque côté), soit "
+            f"**{wh.n_aisles * per} emplacements** ; allées de {fmt_ul(wh.aisle_length)}, "
+            f"{fmt_ul(wh.aisle_spacing)} entre deux allées.")
 
 
 def _units_changed(field: str) -> None:

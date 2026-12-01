@@ -97,11 +97,14 @@ problem*) consiste à choisir ces groupes pour que la **distance totale** soit l
 def _warehouse() -> None:
     st.markdown("""
 #### L’entrepôt modélisé
-- **10 allées** parallèles de **90 emplacements** (45 de chaque côté) : 900 produits différents.
+- Par défaut, **10 allées** parallèles de **90 emplacements** (45 de chaque côté) : 900 produits différents.
+  Dans un scénario « Personnalisé », vous pouvez choisir le nombre d’allées et d’emplacements.
 - Une **allée transversale** à l’avant et une à l’arrière ; le **dépôt** est devant la première allée.
-- Chaque commande contient **5 à 25 articles** ; le chariot a une **capacité** de 30, 45, 60 ou 75 articles.
+- Chaque commande contient **5 à 25 articles** ; le chariot a une **capacité** de 25 à 120 articles (45 dans
+  la plupart des scénarios prêts).
 - **Demande uniforme** : tous les produits sont aussi demandés. **Demande par classes** : 10 % des produits
-  représentent 52 % de la demande et sont rangés dans la première allée.
+  représentent 52 % de la demande et sont rangés au plus près du dépôt (la première allée, dans l’entrepôt
+  par défaut).
 - Distances calculées en **unités de longueur (UL)** : 1 UL = la largeur d’un emplacement. L’application les
   affiche en mètres (1 emplacement = 1 m par défaut) ; le bouton **« Unités »** en haut de chaque page permet de
   changer cette largeur, la vitesse de marche, ou de revenir aux UL.

@@ -49,7 +49,7 @@ def _xy(inst: Instance, loc: int):
 
 
 def warehouse_chart(inst: Instance, batch: Optional[Sequence[int]], routing: str,
-                    height: int = 470, numbers: bool = False) -> alt.LayerChart:
+                    height: int = 470, numbers: bool = False, max_width: int = 560) -> alt.LayerChart:
     """Floor plan with racks, all picks (grey) and the route of one tour; hover a dot for details."""
     wh = inst.wh
     h, dx = wh.aisle_length, wh.aisle_spacing
@@ -111,8 +111,11 @@ def warehouse_chart(inst: Instance, batch: Optional[Sequence[int]], routing: str
     layers += [alt.Chart(depot).mark_square(size=140, color=INK).encode(x=X("x:Q"), y=Y("y:Q")),
                alt.Chart(depot).mark_text(dx=10, align="left", fontSize=12, color=INK, fontWeight=600)
                .encode(x=X("x:Q"), y=Y("y:Q"), text="t:N")]
-    ratio = (xmax + 7) / (h + 7)
-    return _theme(alt.layer(*layers).properties(height=height, width=int(height * ratio * 1.05)))
+    ratio = (xmax + 7) / (h + 7) * 1.05
+    width = int(height * ratio)
+    if width > max_width:                       # wide warehouse: keep it inside the column
+        width, height = max_width, max(220, int(max_width / ratio))
+    return _theme(alt.layer(*layers).properties(height=height, width=width))
 
 
 # ------------------------------------------------------------ hero plan

@@ -39,7 +39,7 @@ def _one_instance() -> None:
             st.caption("Choisissez une situation de départ pour voir son contenu.")
         return
     inst = get_instance(scn)
-    df = orders_table(inst.name + str(hash(tuple(inst.orders))), inst).copy()
+    df = orders_table(f"{inst.name}|{inst.wh}|{hash(tuple(inst.orders))}", inst).copy()
     alone_ul = df.pop("_alone")                  # cached in UL, shown in the chosen unit
     TS = dcol("Tournée seule")
     df.insert(4, TS, [round(to_disp(x), 1) for x in alone_ul])

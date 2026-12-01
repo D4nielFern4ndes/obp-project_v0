@@ -28,3 +28,21 @@ def test_every_location_once_and_full_length():
                 walked = [s["walked"] for s in stops]
                 assert walked == sorted(walked)
                 assert abs(stops[0]["total"] - ev.length(frozenset(batch))) < 1e-6
+
+
+def test_custom_warehouse_routes_and_methods():
+    from obp.geometry import Warehouse
+    from obp.methods import run_method
+    from obp.routes import route_segments
+    for aisles, slots in ((2, 10), (6, 30), (20, 60)):
+        inst = generate_instance("CBD", 25, 45, 1, wh=Warehouse(n_aisles=aisles, slots_per_side=slots))
+        for routing in ("s_shape", "largest_gap"):
+            ev = Evaluator(inst, routing)
+            for spec in ("cw", "ts"):
+                row, sol = run_method(inst, routing, spec, seed=0, return_solution=True)
+                assert row["verified"]
+                for b in sol.nonempty():
+                    _, drawn = route_segments(inst, sorted(b), routing)
+                    assert abs(drawn - ev.length(frozenset(b))) < 1e-6
+                    stops = pick_sequence(inst, sorted(b), routing)
+                    assert len(stops) == len({loc for j in b for loc in inst.orders[j]})

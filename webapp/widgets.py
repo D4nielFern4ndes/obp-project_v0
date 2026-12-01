@@ -11,7 +11,8 @@ from obp.methods import DEFAULTS
 
 from .charts import convergence_chart, warehouse_chart
 from .picking import picking_frame, printable_html
-from .common import (DEMANDS, EXACT_MAX_C, EXACT_MAX_N, MAX_C, MAX_N, METHODS, MIN_C, MIN_N, PICK, PRESETS,
+from .common import (AISLES_DEFAULT, DEMANDS, EXACT_MAX_C, EXACT_MAX_N, MAX_AISLES, MAX_C, MAX_N, MAX_SLOTS, METHODS,
+                     MIN_AISLES, MIN_C, MIN_N, MIN_SLOTS, PICK, PRESETS, SLOTS_DEFAULT, warehouse_text,
                      ROUTINGS, badges, build_spec, dcol, dunit, fmt_ul, fmt_walk, fr, get_instance, instance_json,
                      kpi_row, method_key, method_label, note, pct, preset_label, scenario_title, secs, to_disp,
                      units, walk_minutes)
@@ -47,7 +48,17 @@ def scenario_form(prefix: str, default: str = "Petite journée", routing: bool =
                           key=f"{prefix}_d")
         k = st.number_input("Tirage des commandes (n°)", 0, 99, 0, key=f"{prefix}_k",
                             help="Change le tirage aléatoire des commandes, à réglages égaux.")
-        scn = dict(demand=demand, n=int(n), C=int(C), k=int(k))
+        st.markdown("**L’entrepôt**")
+        w1, w2 = st.columns(2)
+        aisles = w1.number_input("Nombre d’allées", MIN_AISLES, MAX_AISLES, AISLES_DEFAULT, step=1,
+                                 key=f"{prefix}_aisles",
+                                 help=f"Allées parallèles, de {MIN_AISLES} à {MAX_AISLES}. Le dépôt est devant la "
+                                      "première allée.")
+        slots = w2.number_input("Emplacements par côté", MIN_SLOTS, MAX_SLOTS, SLOTS_DEFAULT, step=1,
+                                key=f"{prefix}_slots",
+                                help=f"Emplacements le long de chaque rayonnage, de {MIN_SLOTS} à {MAX_SLOTS}. "
+                                     "Chaque allée a un rayonnage de chaque côté.")
+        scn = dict(demand=demand, n=int(n), C=int(C), k=int(k), aisles=int(aisles), slots=int(slots))
     else:
         up = st.file_uploader("Fichier d’instance (.json)", type=["json"], key=f"{prefix}_up",
                               help="Un fichier d’instance téléchargé depuis cette application.")
@@ -75,6 +86,7 @@ def scenario_form(prefix: str, default: str = "Petite journée", routing: bool =
     items = sum(inst.sizes)
     st.caption(f"**{inst.n} commandes**, {items} articles en tout. Avec un chariot de {inst.C} articles, "
                f"il faut au moins **{-(-items // inst.C)} tournées**.")
+    st.caption(":material/warehouse: Votre entrepôt : " + warehouse_text(inst))
     return scn
 
 
@@ -252,24 +264,42 @@ def result_view(prefix: str, scn: Dict[str, Any], spec: str, res: Dict[str, Any]
         if nb == 0:
             st.caption("Pas de tournée à afficher.")
         else:
-            c1, c2 = st.columns([5, 2], gap="medium")
+            wh = inst.wh
+            wide = (wh.n_aisles - 1) * wh.aisle_spacing + 7 > 1.05 * (wh.aisle_length + 7)   # wider than tall
+            if wide:                                   # details above, plan across the whole tab
+                c2 = st.container()
+                c1 = st.container()
+            else:
+                c1, c2 = st.columns([5, 2], gap="medium")
             with c2:
-                bi = st.number_input(f"Tournée affichée (1 à {nb})", 1, nb, 1, key=f"{prefix}_batch") \
-                    if nb > 1 else 1
+                if wide:
+                    d1, d2, d3 = st.columns([1, 1.6, 1], vertical_alignment="bottom")
+                else:
+                    d1 = d2 = d3 = st.container()
+                with d1:
+                    bi = st.number_input(f"Tournée affichée (1 à {nb})", 1, nb, 1, key=f"{prefix}_batch") \
+                        if nb > 1 else 1
                 batch = res["batches"][bi - 1]
                 items = sum(inst.sizes[j] for j in batch)
                 length = ev.length(frozenset(batch))
-                st.markdown(f"**Tournée {bi}**  \n{len(batch)} commandes : "
-                            f"{', '.join(str(j + 1) for j in batch)}")
-                st.progress(min(items / inst.C, 1.0), text=f"Chariot rempli : {items} / {inst.C} articles")
-                st.markdown(f"Longueur : **{fmt_ul(length)}**, environ {fmt_walk(length)} de marche")
-                nums = st.toggle("Numéros d’arrêt", value=True, key=f"{prefix}_nums",
-                                 help="Affiche sur le plan l’ordre dans lequel les emplacements sont visités.")
-                st.caption("Survolez un point pour voir la commande et l’emplacement. Trait plein : aller ; "
-                           "pointillés : retour vers le dépôt ; points gris : articles des autres tournées. "
-                           "L’ordre détaillé est dans l’onglet « Liste de picking ».")
+                with d2:
+                    st.markdown(f"**Tournée {bi}** : {len(batch)} commandes "
+                                f"({', '.join(str(j + 1) for j in batch)})  \n"
+                                f"Longueur : **{fmt_ul(length)}**, environ {fmt_walk(length)} de marche")
+                    st.progress(min(items / inst.C, 1.0), text=f"Chariot rempli : {items} / {inst.C} articles")
+                with d3:
+                    nums = st.toggle("Numéros d’arrêt", value=True, key=f"{prefix}_nums",
+                                     help="Affiche sur le plan l’ordre dans lequel les emplacements sont visités.")
+                if not wide:
+                    st.caption("Survolez un point pour voir la commande et l’emplacement. Trait plein : aller ; "
+                               "pointillés : retour vers le dépôt ; points gris : articles des autres tournées. "
+                               "L’ordre détaillé est dans l’onglet « Liste de picking ».")
             with c1:
-                st.altair_chart(warehouse_chart(inst, batch, scn["routing"], numbers=nums), width="content")
+                st.altair_chart(warehouse_chart(inst, batch, scn["routing"], numbers=nums,
+                                                max_width=640 if wide else 450), width="content")
+                if wide:
+                    st.caption("Survolez un point pour voir la commande et l’emplacement. Trait plein : aller ; "
+                               "pointillés : retour vers le dépôt. L’ordre détaillé est dans « Liste de picking ».")
     with tp:
         _picking_tab(prefix, scn, spec, res)
     with t2:

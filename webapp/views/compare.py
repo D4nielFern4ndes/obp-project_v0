@@ -182,6 +182,7 @@ PARAMS = {
     "Nombre de commandes": ("n", [20, 40, 60, 80], lambda v: f"{v} commandes"),
     "Type de demande": ("demand", list(DEMANDS), lambda v: "Uniforme" if v == "UDD" else "Par classes"),
     "Parcours du préparateur": ("routing", list(ROUTINGS), lambda v: ROUTINGS[v].split(" (")[0]),
+    "Nombre d’allées": ("aisles", [6, 10, 14, 20], lambda v: f"{v} allées"),
 }
 METRICS = {"dist": "Distance par commande", "gain": "Gain du regroupement", "tours": "Nombre de tournées",
            "time": "Temps de calcul"}
