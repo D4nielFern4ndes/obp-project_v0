@@ -12,6 +12,8 @@ tournée tient dans un chariot, et l’ensemble fait marcher le préparateur le 
 
 L’interface est en français et en anglais.
 
+En ligne : <https://obp-project.streamlit.app/>
+
 ## Lancer l’application sur son ordinateur
 
 Python 3.12 ou 3.14.
