@@ -36,7 +36,7 @@ def render() -> None:
                 st.caption("Définissez d’abord la journée.")
                 spec, ok = None, False
             else:
-                spec, ok = method_form("sim", scn, default="ts")
+                spec, ok = method_form("sim", scn, default="ts", assistant=True)
         go = st.button("Lancer la simulation", type="primary", width="stretch", icon=":material/play_arrow:",
                        disabled=not (scn and spec and ok))
         if scn and scn["n"] > 60:

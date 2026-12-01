@@ -134,11 +134,63 @@ def _method_option(k: str) -> str:
     return PICK[k]
 
 
+WAITS = {"now": "Tout de suite (moins d’une seconde)", "secs": "Quelques secondes",
+         "long": "Une minute ou plus, si le résultat est meilleur"}
+GOALS = {"fast": "Avoir une réponse vite", "balance": "Un bon compromis", "best": "La distance la plus courte"}
+
+
+def recommend(scn: Dict[str, Any], wait: str, goal: str) -> Tuple[str, str]:
+    """Method advised for a scenario, a waiting time and a priority, with the reason in plain words."""
+    n, C = int(scn.get("n", 0)), int(scn.get("C", 0))
+    small = n <= EXACT_MAX_N and C <= EXACT_MAX_C
+    big = n > 100
+    if wait == "now":
+        if goal == "fast":
+            return "cw", "Elle donne un résultat instantané, déjà bien meilleur qu’un regroupement dans l’ordre d’arrivée."
+        return "ls", ("Elle améliore C&W(ii) en une fraction de seconde : le meilleur résultat possible quand la "
+                      "réponse doit être immédiate.")
+    if wait == "secs":
+        if goal == "fast" and big:
+            return "ls", f"Avec {n} commandes, c’est la méthode la plus sûre de répondre en quelques secondes."
+        return "ts", ("Le meilleur compromis entre qualité et temps : en quelques secondes, elle trouve une "
+                      "solution proche des meilleures.")
+    if goal == "best" and small:
+        return "exact", (f"La journée est assez petite ({n} commandes, chariot de {C}) pour calculer la meilleure "
+                         "solution possible, avec la preuve qu’on ne peut pas faire mieux.")
+    if goal == "best":
+        return "math_ts", ("Elle part de la solution du tabou et demande à un solveur de recombiner les tournées : "
+                           "jamais moins bonne que le tabou, parfois meilleure, en contrepartie de plus de temps.")
+    return "ts", ("Même avec du temps disponible, le tabou reste le meilleur compromis ; pour gagner encore un peu, "
+                  "choisissez « La distance la plus courte ».")
+
+
+def _use_method(prefix: str, key: str) -> None:
+    st.session_state[f"{prefix}_method"] = key
+
+
+def method_assistant(prefix: str, scn: Dict[str, Any]) -> None:
+    with st.popover("Quelle méthode pour moi ?", icon=":material/assistant:", width="stretch"):
+        st.markdown("**Deux questions pour choisir**")
+        wait = st.radio("Combien de temps pouvez-vous attendre le résultat ?", list(WAITS), index=1,
+                        format_func=WAITS.get, key=f"{prefix}_a_wait")
+        goal = st.radio("Qu’est-ce qui compte le plus ?", list(GOALS), index=1, format_func=GOALS.get,
+                        key=f"{prefix}_a_goal")
+        key, why = recommend(scn, wait, goal)
+        note(f"**Conseil : {PICK[key]}.** {why}  \nTemps habituel pour 60 commandes : {METHODS[key]['speed']}.",
+             "key")
+        st.write("")
+        st.button("Utiliser cette méthode", type="primary", icon=":material/check:", width="stretch",
+                  key=f"{prefix}_a_use", on_click=_use_method, args=(prefix, key))
+
+
 def method_form(prefix: str, scn: Dict[str, Any], default: str = "ts",
-                keys: Optional[list] = None) -> Tuple[Optional[str], bool]:
-    """Method picker with a plain-language explanation and optional advanced settings."""
+                keys: Optional[list] = None, assistant: bool = False) -> Tuple[Optional[str], bool]:
+    """Method picker with a plain-language explanation, an optional assistant and advanced settings."""
     keys = keys or list(METHODS)
-    key = st.selectbox("Méthode de regroupement", keys, index=keys.index(default), key=f"{prefix}_method",
+    if assistant:
+        method_assistant(prefix, scn)
+    kw = {} if f"{prefix}_method" in st.session_state else {"index": keys.index(default)}   # assistant may set it
+    key = st.selectbox("Méthode de regroupement", keys, **kw, key=f"{prefix}_method",
                        format_func=_method_option,
                        help="Classées de la plus simple à la plus poussée. Le guide méthodologique les "
                             "explique une par une.")
