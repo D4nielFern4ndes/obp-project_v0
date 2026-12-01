@@ -52,15 +52,16 @@ def pick_sequence(inst: Instance, batch: Sequence[int], routing: str) -> List[Di
     return out
 
 
-def picking_frame(inst: Instance, batch: Sequence[int], routing: str, to_disp, unit: str) -> pd.DataFrame:
-    """One row per stop, ready to show or export."""
+def picking_frame(inst: Instance, batch: Sequence[int], routing: str, to_disp, unit: str,
+                  name=lambda j: str(j + 1)) -> pd.DataFrame:
+    """One row per stop, ready to show or export; ``name(j)`` labels order j."""
     rows = []
     for s in pick_sequence(inst, batch, routing):
         rows.append({"Arrêt": s["step"], "Allée": s["aisle"] + 1, "Côté": SIDES[s["side"]],
                      "Emplacement": s["slot"] + 1,
                      "Adresse": f"A{s['aisle'] + 1:02d}-{'G' if s['side'] == 0 else 'D'}-{s['slot'] + 1:02d}",
                      "Articles": len(s["orders"]),
-                     "Commande(s)": ", ".join(str(j + 1) for j in sorted(s["orders"])),
+                     "Commande(s)": ", ".join(name(j) for j in sorted(s["orders"])),
                      f"Distance parcourue ({unit})": round(to_disp(s["walked"]), 1)})
     return pd.DataFrame(rows)
 

@@ -9,7 +9,7 @@ import streamlit as st
 from obp.geometry import Evaluator
 
 from ..charts import aisle_bars, histogram, warehouse_chart
-from ..common import dcol, fmt_ul, fmt_walk, fr, footer, get_instance, instance_json, kpi_row, page_header, to_disp
+from ..common import dcol, demand_label, fmt_ul, fmt_walk, fr, footer, get_instance, instance_json, kpi_row, order_namer, page_header, to_disp
 from ..widgets import scenario_form
 
 
@@ -41,11 +41,13 @@ def _one_instance() -> None:
     inst = get_instance(scn)
     df = orders_table(f"{inst.name}|{inst.wh}|{hash(tuple(inst.orders))}", inst).copy()
     alone_ul = df.pop("_alone")                  # cached in UL, shown in the chosen unit
+    on = order_namer(scn)
+    df["Commande"] = [on(j) for j in range(inst.n)]
     TS = dcol("Tournée seule")
     df.insert(4, TS, [round(to_disp(x), 1) for x in alone_ul])
     locs = [loc for o in inst.orders for loc in o]
     with right:
-        kpi_row([("Commandes", str(inst.n), f"demande {'uniforme' if inst.demand == 'UDD' else 'par classes'}", False),
+        kpi_row([("Commandes", str(inst.n), f"demande : {demand_label(inst.demand)}", False),
                  ("Articles à prélever", str(sum(inst.sizes)),
                   f"{fr(sum(inst.sizes) / inst.n, 1)} par commande en moyenne", False),
                  ("Taille des commandes", f"{min(inst.sizes)} à {max(inst.sizes)}", "articles", False),
@@ -76,7 +78,7 @@ def _one_instance() -> None:
     st.markdown("#### Où se trouvent les articles d’une commande ?")
     c1, c2 = st.columns([5, 2], gap="medium")
     with c2:
-        j = st.selectbox("Commande", range(inst.n), format_func=lambda i: f"Commande {i + 1}", key="data_order")
+        j = st.selectbox("Commande", range(inst.n), format_func=lambda i: f"Commande {on(i)}", key="data_order")
         r = df.iloc[j]
         st.markdown(f"**{r['Articles']} articles** dans {r['Allées visitées']} allées ({r['Allées']}).  \n"
                     f"Préparée seule, elle demande **{fmt_ul(alone_ul.iloc[j])}** de marche, environ "

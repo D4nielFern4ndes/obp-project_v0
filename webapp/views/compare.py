@@ -7,7 +7,7 @@ import pandas as pd
 import streamlit as st
 
 from ..charts import convergence_chart, lines_by_method, method_bars, scatter_tradeoff
-from ..common import (DEMANDS, EXACT_MAX_C, EXACT_MAX_N, METHODS, ROUTINGS, SPEC_DEFAULT, best_methods, dcol, dunit,
+from ..common import (DEMANDS, EXACT_MAX_C, EXACT_MAX_N, METHODS, ROUTINGS, SPEC_DEFAULT, best_methods, dcol, demand_label, dunit,
                       empty_state, fmt_d, footer, fr, join_fr, to_disp, kpi_row, loader, log_run, method_key, method_label, note, num_cols,
                       page_header, pct, run, runs_frame, scenario_title, secs)
 from ..nav import link
@@ -149,7 +149,7 @@ def _saved_tab() -> None:
             r = run(s["scn"], s["spec"], s["seed"])
             keys.append(method_key(s["spec"]))
             rows.append({"Scénario": s["name"], "Commandes": s["scn"]["n"], "Chariot": s["scn"]["C"],
-                         "Demande": s["scn"]["demand"], "Parcours": ROUTINGS[s["scn"]["routing"]].split(" (")[0],
+                         "Demande": demand_label(s["scn"]["demand"]), "Parcours": ROUTINGS[s["scn"]["routing"]].split(" (")[0],
                          "Méthode": method_label(s["spec"]),
                          dcol("Distance totale"): round(to_disp(r["row"]["total"]), 1),
                          dcol("Distance par commande"): round(to_disp(r["row"]["total"]) / s["scn"]["n"], 1),

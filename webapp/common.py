@@ -160,9 +160,25 @@ def scenario_key(scn: Dict[str, Any]) -> str:
     return f"{scn['demand']}|{scn['n']}|{scn['C']}|{scn['k']}{extra}"
 
 
+def demand_label(code: str) -> str:
+    return {"UDD": "uniforme", "CBD": "par classes", "IMPORT": "vos commandes"}.get(code, code)
+
+
+def order_namer(scn: Dict[str, Any]):
+    """j -> name of order j: the identifier of an imported file, else its number."""
+    names = None
+    if scn.get("json"):
+        try:
+            names = json.loads(scn["json"]).get("order_ids")
+        except Exception:
+            names = None
+    return (lambda j: str(names[j])) if names else (lambda j: str(j + 1))
+
+
 def scenario_title(scn: Dict[str, Any]) -> str:
     if scn.get("json"):
-        base = f"Fichier importé ({scn.get('n', '?')} commandes)"
+        src = scn.get("fname") or "fichier importé"
+        base = f"Vos commandes ({src}) : {scn.get('n', '?')} commandes, chariot de {scn.get('C', '?')} articles"
     else:
         base = (f"{scn['n']} commandes, chariot de {scn['C']} articles, demande "
                 f"{'uniforme' if scn['demand'] == 'UDD' else 'par classes'}")

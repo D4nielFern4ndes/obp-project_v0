@@ -4,6 +4,7 @@ scipy>=1.9
 matplotlib
 streamlit>=1.67
 altair>=5
+openpyxl
 pytest
 # Optional, only for the 'cplex' backend (free Community edition = 1000 variables):
 # docplex
